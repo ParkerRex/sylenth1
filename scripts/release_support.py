@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import plistlib
 import re
 import subprocess
@@ -40,6 +41,35 @@ def project_version() -> str:
     if match is None:
         raise RuntimeError("CMake project semantic version is missing")
     return match.group(1)
+
+
+def cache_values(build: Path) -> dict[str, str]:
+    cache = build / "CMakeCache.txt"
+    if not cache.exists():
+        return {}
+    values = {}
+    for line in cache.read_text().splitlines():
+        match = re.match(r"([^#/:][^:]*):[^=]+=(.*)", line)
+        if match:
+            values[match.group(1)] = match.group(2)
+    return values
+
+
+def renderer_executable(build: Path, config: str) -> Path:
+    # Read the configured generator's layout after the build, even for a fresh cache.
+    cache = cache_values(build)
+    if "CMAKE_CONFIGURATION_TYPES" in cache:
+        if config not in cache["CMAKE_CONFIGURATION_TYPES"].split(";"):
+            raise RuntimeError(f"{config} is not configured under {build}")
+        directory = build / config
+    elif cache.get("CMAKE_BUILD_TYPE") == config:
+        directory = build
+    else:
+        raise RuntimeError(f"CMake cache does not identify a {config} build under {build}")
+    renderer = directory / "SynthiaRender"
+    if not renderer.is_file() or not os.access(renderer, os.X_OK):
+        raise RuntimeError(f"missing or non-executable {config} renderer: {renderer}")
+    return renderer
 
 
 def artifact_directory(build: Path, config: str | None) -> Path:
