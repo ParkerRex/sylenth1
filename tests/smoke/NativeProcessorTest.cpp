@@ -286,6 +286,322 @@ bool presetResetPreservesStoredBaseline()
     return true;
 }
 
+bool longPresetNameRoundTrip()
+{
+    SynthAudioProcessor source;
+    juce::TemporaryFile preset(".SynthiaPreset");
+    juce::String message;
+    const auto name = juce::String::repeatedString("Long name ", 16) + "End";
+    if (!source.selectProgram(275, message)
+        || !writeParameter(source, "layer.1.osc.1.octave", 2.0f)
+        || !source.savePresetFile(preset.getFile(), name, message)
+        || !source.loadPresetFile(preset.getFile(), message))
+        return false;
+    juce::MemoryBlock state;
+    source.getStateInformation(state);
+    SynthAudioProcessor restored;
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    return restored.getCurrentProgram() == 275 && restored.getCurrentPresetName() == name
+        && restored.getProgramName(275) == name.substring(0, 128).trimEnd()
+        && parameterMatches(restored, "layer.1.osc.1.octave", 2.0f);
+}
+
+bool hostTailIncludesDelayedRelease()
+{
+    SynthAudioProcessor processor;
+    if (!writeParameter(processor, "layer.1.amp_env.release_ms", 500.0f)
+        || !writeParameter(processor, "fx.delay_enabled", 1.0f)
+        || !writeParameter(processor, "fx.delay_mix", 1.0f)
+        || !writeParameter(processor, "fx.delay_feedback", 0.0f)
+        || !writeParameter(processor, "fx.delay_time_left_ms", 500.0f)
+        || !writeParameter(processor, "fx.delay_time_right_ms", 500.0f)
+        || !writeParameter(processor, "global.sync", 0.0f))
+        return false;
+    processor.prepareToPlay(48000.0, 480);
+    juce::AudioBuffer<float> buffer(2, 480);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+    for (int block = 0; block < 10; ++block)
+        processor.processBlock(buffer, midi);
+    midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+    auto latePeak = 0.0f;
+    for (int block = 0; block < 80; ++block)
+    {
+        processor.processBlock(buffer, midi);
+        if (block >= 60)
+            latePeak = std::max(latePeak, buffer.getMagnitude(0, 480));
+    }
+    const auto tail = processor.getTailLengthSeconds();
+    if (!std::isfinite(tail) || tail < 0.999 || !std::isfinite(latePeak) || latePeak <= 1.0e-5f)
+    {
+        std::cerr << "Delayed release peak after 600 ms: " << latePeak << ", host tail: " << tail << " s.\n";
+        return false;
+    }
+    return true;
+}
+
+bool overlappingKeyboardNotes(bool hostFirst, bool overflow)
+{
+    SynthAudioProcessor processor;
+    processor.prepareToPlay(48000.0, 256);
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    auto process = [&](int blocks) {
+        for (int i = 0; i < blocks; ++i)
+            processor.processBlock(buffer, midi);
+        return processor.getDiagnosticsSnapshot().activeVoices;
+    };
+    auto send = [&](bool host, bool down) {
+        const auto event = down ? juce::MidiMessage::noteOn(1, 60, 0.8f) : juce::MidiMessage::noteOff(1, 60);
+        return host ? midi.addEvent(event, 0) : processor.submitUiMidiMessage(event);
+    };
+    if (!send(hostFirst, true) || process(4) != 1 || !send(!hostFirst, true) || process(4) != 1)
+        return false;
+    if (overflow)
+        for (int i = 0; i < 512; ++i)
+            processor.submitUiMidiMessage(juce::MidiMessage::controllerEvent(1, 2, 0));
+
+    // Release the newer source first, then wait past the release envelope.
+    if (send(!hostFirst, false) == overflow || process(128) == 0 || buffer.getMagnitude(0, 256) < 1.0e-5f)
+        return false;
+    if (!send(hostFirst, false) || process(128) != 0)
+        return false;
+
+    // A panic must not leave a phantom owner that suppresses the other source.
+    if (!send(hostFirst, true) || process(4) == 0)
+        return false;
+    processor.reset();
+    if (process(1) != 0)
+        return false;
+    return send(!hostFirst, true) && process(4) > 0 && send(!hostFirst, false) && process(128) == 0;
+}
+
+bool sharedMonoPriority(int mode, bool hostFirst, bool chord = false)
+{
+    SynthAudioProcessor processor;
+    if (!writeParameter(processor, "voice.mode", static_cast<float>(mode))
+        || !writeParameter(processor, "layer.1.osc.1.waveform", 3.0f) // Sine
+        || !writeParameter(processor, "layer.1.amp_env.release_ms", 1.0f)
+        || !writeParameter(processor, "layer.2.amp_env.release_ms", 1.0f))
+        return false;
+    // The last output plays the input pitch. D4's first output also owns C4.
+    if (chord && (!writeParameter(processor, "chord.enabled", 1.0f)
+                  || !writeParameter(processor, "chord.voice_count", 2.0f)
+                  || !writeParameter(processor, "chord.voice.1.pitch_semitones", -2.0f)
+                  || !writeParameter(processor, "chord.voice.2.enabled", 1.0f)
+                  || !writeParameter(processor, "chord.voice.2.pitch_semitones", 0.0f)))
+        return false;
+    processor.prepareToPlay(48000.0, 480);
+    juce::AudioBuffer<float> buffer(2, 480);
+    juce::MidiBuffer midi;
+    auto step = [&](bool host, int note, bool down, int expected) {
+        const auto event = down ? juce::MidiMessage::noteOn(1, note, 0.8f) : juce::MidiMessage::noteOff(1, note);
+        if (!(host ? midi.addEvent(event, 0) : processor.submitUiMidiMessage(event)))
+            return false;
+        // Count positive cycles during 100 ms after the attack settles.
+        int cycles = 0;
+        float previous = 0.0f;
+        for (int block = 0; block < 12; ++block)
+        {
+            processor.processBlock(buffer, midi);
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+            {
+                const auto value = buffer.getSample(0, i);
+                if (block >= 2 && previous <= 0.0f && value > 0.0f)
+                    ++cycles;
+                previous = value;
+            }
+        }
+        if (expected == 0)
+            return cycles == 0 && processor.getDiagnosticsSnapshot().activeVoices == 0;
+        const auto frequency = juce::MidiMessage::getMidiNoteInHertz(expected);
+        if (std::abs(cycles - frequency / 10.0) > 1.0)
+        {
+            std::cerr << "Expected MIDI note " << expected << ", heard " << cycles << " cycles in 100 ms.\n";
+            return false;
+        }
+        return true;
+    };
+
+    for (bool newestFirst : { true, false })
+    {
+        if (!step(hostFirst, 60, true, 60) || !step(true, 62, true, 62)
+            || !step(!hostFirst, 60, true, 60))
+            return false;
+        // Removing the newest C4 exposes D4, then the older C4. Removing the
+        // older C4 first leaves the newer C4 ahead of D4.
+        if (newestFirst)
+        {
+            if (!step(!hostFirst, 60, false, 62) || !step(true, 62, false, 60) || !step(hostFirst, 60, false, 0))
+                return false;
+        }
+        else if (!step(hostFirst, 60, false, 60) || !step(!hostFirst, 60, false, 62) || !step(true, 62, false, 0))
+            return false;
+    }
+    return true;
+}
+
+enum class ChordFixture { off, unison, overlapping };
+
+bool sharedNoteAfterSteal(bool hostFirst, ChordFixture chord)
+{
+    SynthAudioProcessor processor;
+    const auto overlapping = chord == ChordFixture::overlapping;
+    const auto voiceCount = overlapping ? 2 : 1;
+    const auto stealingKey = overlapping ? 67 : 62;
+    if (!writeParameter(processor, "voice.mode", 2.0f)
+        || !writeParameter(processor, "voice.polyphony", static_cast<float>(voiceCount))
+        || !writeParameter(processor, "chord.enabled", chord == ChordFixture::off ? 0.0f : 1.0f))
+        return false;
+    if (overlapping && (!writeParameter(processor, "chord.voice_count", 2.0f)
+                        || !writeParameter(processor, "chord.voice.1.pitch_semitones", 5.0f)
+                        || !writeParameter(processor, "chord.voice.2.enabled", 1.0f)
+                        || !writeParameter(processor, "chord.voice.2.pitch_semitones", 12.0f)))
+        return false;
+    processor.prepareToPlay(48000.0, 256);
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    auto send = [&](bool host, int note, bool down) {
+        const auto event = down ? juce::MidiMessage::noteOn(1, note, 0.8f) : juce::MidiMessage::noteOff(1, note);
+        return host ? midi.addEvent(event, 0) : processor.submitUiMidiMessage(event);
+    };
+    auto voices = [&](int blocks) {
+        for (int i = 0; i < blocks; ++i)
+            processor.processBlock(buffer, midi);
+        return processor.getDiagnosticsSnapshot().activeVoices;
+    };
+
+    // D4 steals the only voice. With the transposed chord, C4 plays F4/C5 and
+    // G4 plays C5/G5, stealing F4 while the common C5 remains owned by C4.
+    if (!send(hostFirst, 60, true) || voices(4) != voiceCount
+        || !send(!hostFirst, stealingKey, true) || voices(4) != voiceCount
+        || !send(!hostFirst, stealingKey, false) || voices(128) != voiceCount - 1)
+        return false;
+    if (!send(!hostFirst, 60, true) || voices(4) != voiceCount || buffer.getMagnitude(0, 256) < 1.0e-5f)
+    {
+        std::cerr << "Second owner failed to sound the stolen C4.\n";
+        return false;
+    }
+    return send(hostFirst, 60, false) && voices(128) == voiceCount && send(!hostFirst, 60, false) && voices(128) == 0;
+}
+
+bool recoverKeyboardArpLatch(bool overflow)
+{
+    SynthAudioProcessor processor;
+    if (!writeParameter(processor, "arp.enabled", 1.0f)
+        || !writeParameter(processor, "arp.hold", 1.0f)
+        || !writeParameter(processor, "arp.mode", 9.0f) // StepChord sounds every latched pitch together.
+        || !writeParameter(processor, "arp.time_ms", 50.0f)
+        || !writeParameter(processor, "arp.gate", 0.5f)
+        || !writeParameter(processor, "global.sync", 0.0f)
+        || !writeParameter(processor, "layer.1.amp_env.release_ms", 1.0f)
+        || !writeParameter(processor, "layer.2.amp_env.release_ms", 1.0f))
+        return false;
+    processor.prepareToPlay(48000.0, 240);
+    juce::AudioBuffer<float> buffer(2, 240);
+    juce::MidiBuffer midi;
+    auto peakVoices = [&] {
+        int peak = 0;
+        for (int block = 0; block < 30; ++block)
+        {
+            processor.processBlock(buffer, midi);
+            if (block >= 10)
+                peak = std::max(peak, processor.getDiagnosticsSnapshot().activeVoices);
+        }
+        return peak;
+    };
+
+    auto recover = [&](int note) {
+        if (!overflow)
+            return processor.submitUiMidiMessage(juce::MidiMessage::allSoundOff(1));
+        for (int i = 0; i < 512; ++i)
+            processor.submitUiMidiMessage(juce::MidiMessage::controllerEvent(1, 2, 0));
+        return !processor.submitUiMidiMessage(juce::MidiMessage::noteOff(1, note));
+    };
+
+    // Recover a released keyboard C4 and a held G4 while host D4 is held and E4 latched.
+    midi.addEvent(juce::MidiMessage::noteOn(1, 62, 0.8f), 0);
+    midi.addEvent(juce::MidiMessage::noteOn(1, 64, 0.8f), 0);
+    midi.addEvent(juce::MidiMessage::noteOff(1, 64), 120);
+    if (!processor.submitUiMidiMessage(juce::MidiMessage::noteOn(1, 60, 0.8f))
+        || !processor.submitUiMidiMessage(juce::MidiMessage::noteOff(1, 60))
+        || !processor.submitUiMidiMessage(juce::MidiMessage::noteOn(1, 67, 0.8f))
+        || peakVoices() != 4 || !recover(67))
+        return false;
+    const auto remaining = peakVoices();
+    if (remaining != 2)
+    {
+        std::cerr << "Expected only the two host pitches after keyboard recovery, got " << remaining << "\n";
+        return false;
+    }
+    // Sharing E4 must neither add a third pitch nor let recovery erase the host latch.
+    if (!processor.submitUiMidiMessage(juce::MidiMessage::noteOn(1, 64, 0.8f))
+        || peakVoices() != 2 || !recover(64) || peakVoices() != 2
+        || !writeParameter(processor, "arp.hold", 0.0f) || peakVoices() != 1)
+        return false;
+    midi.addEvent(juce::MidiMessage::noteOff(1, 62), 0);
+    // Cycling Hold must discard the old host latch before the keyboard reuses E4.
+    if (peakVoices() != 0 || !writeParameter(processor, "arp.hold", 1.0f)
+        || !processor.submitUiMidiMessage(juce::MidiMessage::noteOn(1, 64, 0.8f))
+        || peakVoices() != 1 || !recover(64) || peakVoices() != 0)
+        return false;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+    midi.addEvent(juce::MidiMessage::noteOff(1, 60), 120);
+    if (peakVoices() != 1)
+        return false;
+    processor.reset();
+    return peakVoices() == 0 && processor.submitUiMidiMessage(juce::MidiMessage::noteOn(1, 60, 0.8f))
+        && peakVoices() == 1 && recover(60) && peakVoices() == 0;
+}
+
+bool transportReleasesLatchedArp(bool stop)
+{
+    struct PlayHead final : juce::AudioPlayHead
+    {
+        PositionInfo position;
+        juce::Optional<PositionInfo> getPosition() const override { return position; }
+    } head;
+    SynthAudioProcessor processor;
+    processor.setPlayHead(&head);
+    if (!writeParameter(processor, "arp.enabled", 1.0f)
+        || !writeParameter(processor, "arp.hold", 1.0f)
+        || !writeParameter(processor, "arp.time_ms", 50.0f)
+        || !writeParameter(processor, "global.sync", 0.0f))
+        return false;
+    processor.prepareToPlay(48000.0, 256);
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    int sample = 0;
+    auto render = [&] {
+        head.position.setTimeInSamples(sample);
+        processor.processBlock(buffer, midi);
+        if (head.position.getIsPlaying())
+            sample += buffer.getNumSamples();
+        return buffer.getMagnitude(0, buffer.getNumSamples());
+    };
+    auto latch = [&] {
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+        midi.addEvent(juce::MidiMessage::noteOff(1, 60), 128);
+        for (int i = 0; i < 128; ++i)
+            render();
+        return render() > 1.0e-5f;
+    };
+    head.position.setIsPlaying(true);
+    if (!processor.submitUiMidiMessage(juce::MidiMessage::noteOn(1, 67, 0.8f))
+        || !processor.submitUiMidiMessage(juce::MidiMessage::noteOff(1, 67)) || !latch())
+        return false;
+    if (stop)
+        head.position.setIsPlaying(false);
+    else
+        sample += 48000;
+    for (int i = 0; i < 128; ++i)
+        render();
+    for (int i = 0; i < 24; ++i)
+        if (render() > 1.0e-6f)
+            return false;
+    return latch(); // Auditions still work with the transport parked.
+}
+
 bool editorClosePreservesHostAudio()
 {
     SynthAudioProcessor processor;
@@ -297,16 +613,30 @@ bool editorClosePreservesHostAudio()
     midi.clear();
     for (int block = 0; block < 8; ++block)
         processor.processBlock(buffer, midi);
+    const auto eventsBefore = processor.getDiagnosticsSnapshot().midiEvents;
     {
         std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
         if (editor == nullptr)
             return false;
+        // Press the same C4 as the host and close without a mouse-up.
+        auto* surface = editor->getChildComponent(0);
+        if (surface == nullptr)
+            return false;
+        const juce::Point<float> key { 449.0f, 574.0f };
+        const auto now = juce::Time::getCurrentTime();
+        surface->mouseDown({ juce::Desktop::getInstance().getMainMouseSource(), key, juce::ModifierKeys::leftButtonModifier,
+                             0, 0, 0, 0, 0, surface, surface, now, key, now, 1, false });
+        processor.processBlock(buffer, midi);
     }
-    processor.processBlock(buffer, midi);
-    if (processor.getDiagnosticsSnapshot().activeVoices == 0 || buffer.getMagnitude(0, buffer.getNumSamples()) <= 1.0e-4f)
+    for (int block = 0; block < 256; ++block)
+        processor.processBlock(buffer, midi);
+    if (processor.getDiagnosticsSnapshot().midiEvents != eventsBefore + 2
+        || processor.getDiagnosticsSnapshot().activeVoices == 0 || buffer.getMagnitude(0, buffer.getNumSamples()) <= 1.0e-4f)
         return false;
-    processor.releaseResources();
-    return true;
+    midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+    for (int block = 0; block < 256; ++block)
+        processor.processBlock(buffer, midi);
+    return processor.getDiagnosticsSnapshot().activeVoices == 0;
 }
 
 bool idlePeriodsPreserveArpScheduler()
@@ -512,6 +842,10 @@ bool uiMidiQueue()
         return false;
     buffer.clear();
     processor.processBlock(buffer, hostMidi);
+    // Recovery must release the keyboard voice through the envelope, preserving tails.
+    if (!writeParameter(processor, "layer.1.amp_env.release_ms", 10.0f)
+        || !writeParameter(processor, "layer.2.amp_env.release_ms", 10.0f))
+        return false;
     const auto resumed = processor.submitUiMidiMessage(juce::MidiMessage::noteOn(1, 64, 0.8f));
     buffer.clear();
     processor.processBlock(buffer, hostMidi);
@@ -520,6 +854,10 @@ bool uiMidiQueue()
     const auto releaseRejected = !processor.submitUiMidiMessage(juce::MidiMessage::noteOff(1, 64));
     buffer.clear();
     processor.processBlock(buffer, hostMidi);
+    if (processor.getDiagnosticsSnapshot().activeVoices == 0)
+        return false;
+    for (int block = 0; block < 4; ++block)
+        processor.processBlock(buffer, hostMidi);
     const auto noStuckNotes = processor.getDiagnosticsSnapshot().activeVoices == 0;
     processor.releaseResources();
     return resumed && releaseRejected && noStuckNotes;
@@ -529,6 +867,40 @@ bool uiMidiQueue()
 int main()
 {
     juce::ScopedJuceInitialiser_GUI initialise;
+    auto passed = true;
+    auto check = [&](bool result, const char* label) {
+        if (!result)
+        {
+            std::cerr << "Failed: " << label << "\n";
+            passed = false;
+        }
+    };
+    check(sharedMonoPriority(0, true), "Mono priority with host first");
+    check(sharedMonoPriority(0, false), "Mono priority with keyboard first");
+    check(sharedMonoPriority(1, true), "MonoLegato priority with host first");
+    check(sharedMonoPriority(1, false), "MonoLegato priority with keyboard first");
+    check(sharedMonoPriority(3, true), "Unison priority with host first");
+    check(sharedMonoPriority(3, false), "Unison priority with keyboard first");
+    check(sharedMonoPriority(0, true, true), "Mono priority with overlapping chords");
+    check(sharedMonoPriority(1, false, true), "MonoLegato priority with overlapping chords");
+    check(sharedNoteAfterSteal(false, ChordFixture::off), "host reclaims stolen keyboard pitch");
+    check(sharedNoteAfterSteal(true, ChordFixture::off), "keyboard reclaims stolen host pitch");
+    check(sharedNoteAfterSteal(false, ChordFixture::unison), "host reclaims stolen keyboard unison chord");
+    check(sharedNoteAfterSteal(true, ChordFixture::unison), "keyboard reclaims stolen host unison chord");
+    check(sharedNoteAfterSteal(false, ChordFixture::overlapping), "host recovers missing chord output");
+    check(sharedNoteAfterSteal(true, ChordFixture::overlapping), "keyboard recovers missing chord output");
+    check(recoverKeyboardArpLatch(false), "keyboard all-sound-off preserves host arp pitches");
+    check(recoverKeyboardArpLatch(true), "keyboard overflow preserves host arp pitches");
+    check(longPresetNameRoundTrip(), "round-trip long preset display name through host state");
+    check(hostTailIncludesDelayedRelease(), "host tail covers the delayed release");
+    check(overlappingKeyboardNotes(true, false), "keyboard release preserves the host note");
+    check(overlappingKeyboardNotes(false, false), "host release preserves the keyboard note");
+    check(overlappingKeyboardNotes(true, true), "keyboard overflow preserves the host note");
+    check(editorClosePreservesHostAudio(), "editor close preserves the host note");
+    check(transportReleasesLatchedArp(true), "transport stop clears held arp");
+    check(transportReleasesLatchedArp(false), "transport seek clears held arp");
+    if (!passed)
+        return 1;
     if (!programPersistence())
     {
         std::cerr << "Program boundary, copy/paste, host-state and bank-file persistence failed.\n";
@@ -537,11 +909,6 @@ int main()
     if (!presetResetPreservesStoredBaseline())
     {
         std::cerr << "Stored preset baseline/dirty restore contract failed.\n";
-        return 1;
-    }
-    if (!editorClosePreservesHostAudio())
-    {
-        std::cerr << "Closing the editor silenced a held host note.\n";
         return 1;
     }
     if (!idlePeriodsPreserveArpScheduler())

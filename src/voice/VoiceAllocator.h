@@ -17,6 +17,14 @@ public:
     int noteOn(int midiNote, float velocity, const SynthParameters& parameters) noexcept;
     void noteOff(int midiNote) noexcept;
     void noteOff(int midiNote, const SynthParameters& parameters) noexcept;
+    struct KeyPriority
+    {
+        std::uint64_t order = 0;
+        float velocity = 0.0f;
+        int note = -1;
+    };
+    KeyPriority keyPriority(int note) const noexcept;
+    void restoreKeyPriority(KeyPriority key, const SynthParameters& parameters) noexcept;
     void setSustainPedal(bool down) noexcept;
     void allNotesOff() noexcept;
     void panic() noexcept;

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <system_error>
 
 namespace
@@ -111,6 +112,15 @@ SynthAudioProcessor::PresetListItem makeInvalidPresetListItem(const synth::Prese
     item.factory = source == synth::PresetSource::Factory;
     return item;
 }
+
+constexpr int maxProgramNameLength = 128;
+
+juce::String programNameForPreset(const juce::String& name)
+{
+    const auto label = name.trim().substring(0, maxProgramNameLength).trimEnd();
+    return label.isEmpty() ? juce::String("Init") : label;
+}
+
 float longestVoiceReleaseMs(const synth::SynthParameters& parameters) noexcept
 {
     auto release = parameters.modEnv.releaseMs;
@@ -141,7 +151,7 @@ SynthAudioProcessor::SynthAudioProcessor()
         if (loaded.loaded)
         {
             auto& slot = programs[static_cast<std::size_t>(factoryIndex++)];
-            slot.name = juce::String(loaded.displayName);
+            slot.name = programNameForPreset(juce::String(loaded.displayName));
             slot.state = loaded.state.createCopy();
             slot.baseline = slot.state.createCopy();
         }
@@ -164,6 +174,9 @@ SynthAudioProcessor::~SynthAudioProcessor()
 
 void SynthAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
+    wasPlaying = false;
+    nextHostSample.reset();
+    noteOwners.fill({});
     engine.prepare(sampleRate, samplesPerBlock);
     diagnosticSampleRate.store(sampleRate, std::memory_order_relaxed);
     diagnosticBlockSize.store(samplesPerBlock, std::memory_order_relaxed);
@@ -171,6 +184,7 @@ void SynthAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
 void SynthAudioProcessor::releaseResources()
 {
+    noteOwners.fill({});
     engine.reset();
 }
 
@@ -203,7 +217,7 @@ void SynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         return;
     }
 
-    const auto tempoBpm = currentTempoBpm();
+    const auto tempoBpm = updateTransport(totalSamples);
     diagnosticTempoBpm.store(tempoBpm, std::memory_order_relaxed);
     const auto hadMidi = !midiMessages.isEmpty() || uiMidiFifo.getNumReady() > 0 || uiMidiReleaseOverflow.load(std::memory_order_acquire) || uiRequestedPitchWheel.load(std::memory_order_acquire) >= 0 || uiRequestedModWheel.load(std::memory_order_acquire) >= 0;
     auto parameterSnapshot = readParameters(tempoBpm, isNonRealtime());
@@ -215,9 +229,22 @@ void SynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     }
 
     if (panicRequested.exchange(false, std::memory_order_acq_rel))
+    {
+        noteOwners.fill({});
         engine.panic();
+    }
 
-    engine.setParameters(parameterSnapshot);
+    const auto latchesCleared = engine.setParameters(parameterSnapshot);
+    if (latchesCleared)
+    {
+        for (auto& owners : noteOwners)
+        {
+            if (owners.host == NoteState::latched)
+                owners.host = NoteState::up;
+            if (owners.keyboard == NoteState::latched)
+                owners.keyboard = NoteState::up;
+        }
+    }
     drainUiMidiMessages();
 
     if (!hadMidi && engine.getActiveVoiceCount() <= 0 && tailDrainSamplesRemaining <= 0 && !engine.hasPendingArpeggiatorEvents())
@@ -285,24 +312,57 @@ double SynthAudioProcessor::getTailLengthSeconds() const
 {
     auto snapshot = readParameters(diagnosticTempoBpm.load(std::memory_order_relaxed), false);
     const auto voiceTail = longestVoiceReleaseMs(snapshot) * 0.001f;
-    return std::max(static_cast<double>(voiceTail),
-                    static_cast<double>(synth::fxTailLengthSeconds(snapshot)));
+    // The last sample of a releasing voice can still excite the full effect chain.
+    return static_cast<double>(voiceTail) + static_cast<double>(synth::fxTailLengthSeconds(snapshot));
 }
 
-void SynthAudioProcessor::handleMidiMessage(const juce::MidiMessage& message) noexcept
+void SynthAudioProcessor::handleMidiMessage(const juce::MidiMessage& message, MidiSource source) noexcept
 {
     diagnosticMidiEvents.fetch_add(1, std::memory_order_relaxed);
 
     if (message.isProgramChange())
         requestedProgram.store(message.getProgramChangeNumber(), std::memory_order_release);
-    else if (message.isNoteOn(false))
-        engine.noteOn(message.getNoteNumber(), message.getFloatVelocity());
-    else if (message.isNoteOff(true))
-        engine.noteOff(message.getNoteNumber());
-    else if (message.isAllSoundOff())
-        engine.panic();
-    else if (message.isAllNotesOff())
-        engine.allNotesOff();
+    else if (message.getRawDataSize() == 3 && message.isNoteOnOrOff())
+    {
+        const auto note = message.getNoteNumber();
+        if (note < 0 || note >= static_cast<int>(noteOwners.size()))
+            return;
+        auto& owners = noteOwners[static_cast<std::size_t>(note)];
+        auto& state = source == MidiSource::host ? owners.host : owners.keyboard;
+        const auto other = source == MidiSource::host ? owners.keyboard : owners.host;
+        auto& priority = source == MidiSource::host ? owners.hostPriority : owners.keyboardPriority;
+        if (message.isNoteOn())
+        {
+            if (state == NoteState::held || other != NoteState::held)
+                engine.noteOn(note, message.getFloatVelocity());
+            else
+                engine.recoverSharedNote(note, message.getFloatVelocity());
+            priority = engine.keyPriority(note);
+            state = NoteState::held;
+        }
+        else if (state == NoteState::held)
+        {
+            state = engine.arpHoldActive() ? NoteState::latched : NoteState::up;
+            if (other != NoteState::held)
+                engine.noteOff(note);
+            else
+                engine.restoreKeyPriority(note, priority,
+                                          source == MidiSource::host ? owners.keyboardPriority : owners.hostPriority);
+        }
+    }
+    else if (message.isAllSoundOff() || message.isAllNotesOff())
+    {
+        if (source == MidiSource::keyboard)
+            releaseKeyboardNotes();
+        else
+        {
+            noteOwners.fill({});
+            if (message.isAllSoundOff())
+                engine.panic();
+            else
+                engine.allNotesOff();
+        }
+    }
     else if (message.isPitchWheel())
     {
         const auto bend = (static_cast<float>(message.getPitchWheelValue()) - 8192.0f) / 8192.0f;
@@ -901,18 +961,32 @@ synth::SynthParameters SynthAudioProcessor::readParameters(float tempoBpm, bool 
     return snapshot;
 }
 
-float SynthAudioProcessor::currentTempoBpm() const noexcept
+float SynthAudioProcessor::updateTransport(int blockSamples) noexcept
 {
-    if (auto* playHead = getPlayHead())
+    const auto* playHead = getPlayHead();
+    const auto position = playHead != nullptr ? playHead->getPosition()
+                                              : juce::Optional<juce::AudioPlayHead::PositionInfo> {};
+    if (!position)
     {
-        if (const auto position = playHead->getPosition())
-        {
-            if (const auto bpm = position->getBpm())
-                return static_cast<float>(*bpm);
-        }
+        nextHostSample.reset();
+        return 128.0f;
     }
 
-    return 128.0f;
+    const auto playing = position->getIsPlaying();
+    const auto sample = position->getTimeInSamples();
+    const auto jumped = playing && sample && nextHostSample && *sample != *nextHostSample;
+    if (wasPlaying && (!playing || jumped) && engine.hasPendingArpeggiatorEvents())
+    {
+        // End the previous transport's generated notes before handling new block MIDI.
+        noteOwners.fill({});
+        engine.setSustainPedal(false);
+        engine.allNotesOff();
+    }
+    wasPlaying = playing;
+    nextHostSample.reset();
+    if (playing && sample && *sample <= std::numeric_limits<std::int64_t>::max() - blockSamples)
+        nextHostSample = *sample + blockSamples;
+    return static_cast<float>(position->getBpm().orFallback(128.0));
 }
 
 int SynthAudioProcessor::tailDrainSamplesFor(const synth::SynthParameters& snapshot) const noexcept
@@ -1614,7 +1688,7 @@ bool SynthAudioProcessor::applyPreparedPresetState(const juce::ValueTree& state,
         program.state = state.createCopy();
         if (updateProgramBaseline || !program.baseline.isValid())
             program.baseline = state.createCopy();
-        program.name = presetName;
+        program.name = programNameForPreset(presetName);
     }
     message = status;
     setPresetMetadata(presetName, message, presetFilePath);
@@ -1746,7 +1820,7 @@ const juce::String SynthAudioProcessor::getProgramName(int index)
 void SynthAudioProcessor::changeProgramName(int index, const juce::String& name)
 {
     const juce::ScopedLock operationLock(programLock);
-    const auto trimmed = name.trim().substring(0, 128);
+    const auto trimmed = name.trim().substring(0, maxProgramNameLength).trimEnd();
     if (index < 0 || index >= programCount || trimmed.isEmpty())
         return;
     {
@@ -1762,7 +1836,7 @@ void SynthAudioProcessor::storeCurrentProgram()
     const juce::ScopedLock operationLock(programLock);
     auto state = parameters.copyState().createCopy();
     state.removeChild(state.getChildWithName("PROGRAM_BANK"), nullptr);
-    const auto name = getCurrentPresetName();
+    const auto name = programNameForPreset(getCurrentPresetName());
     const juce::ScopedLock lock(programLock);
     auto& slot = programs[static_cast<std::size_t>(getCurrentProgram())];
     slot.state = state;
@@ -1928,7 +2002,7 @@ bool SynthAudioProcessor::restoreProgramBankState(const juce::ValueTree& bank, j
         }
         seen[static_cast<std::size_t>(index)] = true;
         const auto name = entry.getProperty("name").toString().trim();
-        if (name.isEmpty() || name.length() > 128 || entry.getNumChildren() > 2)
+        if (name.isEmpty() || name.length() > maxProgramNameLength || entry.getNumChildren() > 2)
         {
             message = "Invalid program name or state";
             return false;
@@ -2040,6 +2114,13 @@ bool SynthAudioProcessor::saveProgramBank(const juce::File& file, bool overwrite
 
 void SynthAudioProcessor::applyPendingProgramRequest()
 {
+    // A restore must be able to cancel a queued request until selection owns the lock.
+    if (requestedProgram.load(std::memory_order_acquire) < 0)
+        return;
+    const juce::ScopedTryLock operationLock(programLock);
+    if (!operationLock.isLocked())
+        return;
+
     const auto requested = requestedProgram.exchange(-1, std::memory_order_acq_rel);
     if (requested >= 0)
     {
@@ -2095,13 +2176,26 @@ bool SynthAudioProcessor::submitUiMidiMessage(const juce::MidiMessage& message) 
     return true;
 }
 
+void SynthAudioProcessor::releaseKeyboardNotes() noexcept
+{
+    for (std::size_t note = 0; note < noteOwners.size(); ++note)
+    {
+        auto& owners = noteOwners[note];
+        if (owners.keyboard != NoteState::up && owners.host != NoteState::held)
+            engine.noteOff(static_cast<int>(note), owners.host == NoteState::latched);
+        else if (owners.keyboard == NoteState::held)
+            engine.restoreKeyPriority(static_cast<int>(note), owners.keyboardPriority, owners.hostPriority);
+        owners.keyboard = NoteState::up;
+    }
+}
+
 void SynthAudioProcessor::drainUiMidiMessages() noexcept
 {
     if (uiMidiReleaseOverflow.exchange(false, std::memory_order_acq_rel))
     {
         const auto pending = uiMidiFifo.getNumReady();
         uiMidiFifo.finishedRead(pending);
-        engine.panic();
+        releaseKeyboardNotes();
     }
     int start1 = 0, size1 = 0, start2 = 0, size2 = 0;
     uiMidiFifo.prepareToRead(uiMidiCapacity, start1, size1, start2, size2);
@@ -2109,7 +2203,7 @@ void SynthAudioProcessor::drainUiMidiMessages() noexcept
         for (int index = start; index < start + count; ++index)
         {
             const auto& packet = uiMidiPackets[static_cast<std::size_t>(index)];
-            handleMidiMessage(juce::MidiMessage(packet.bytes.data(), packet.size, 0.0));
+            handleMidiMessage(juce::MidiMessage(packet.bytes.data(), packet.size, 0.0), MidiSource::keyboard);
         }
     };
     drain(start1, size1);
