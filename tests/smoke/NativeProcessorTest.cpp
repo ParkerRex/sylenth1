@@ -340,6 +340,89 @@ bool hostTailIncludesDelayedRelease()
     return true;
 }
 
+bool overlappingKeyboardNotes(bool hostFirst, bool overflow)
+{
+    SynthAudioProcessor processor;
+    processor.prepareToPlay(48000.0, 256);
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    auto process = [&](int blocks) {
+        for (int i = 0; i < blocks; ++i)
+            processor.processBlock(buffer, midi);
+        return processor.getDiagnosticsSnapshot().activeVoices;
+    };
+    auto send = [&](bool host, bool down) {
+        const auto event = down ? juce::MidiMessage::noteOn(1, 60, 0.8f) : juce::MidiMessage::noteOff(1, 60);
+        return host ? midi.addEvent(event, 0) : processor.submitUiMidiMessage(event);
+    };
+    if (!send(hostFirst, true) || process(4) == 0 || !send(!hostFirst, true) || process(4) == 0)
+        return false;
+    if (overflow)
+        for (int i = 0; i < 512; ++i)
+            processor.submitUiMidiMessage(juce::MidiMessage::controllerEvent(1, 2, 0));
+
+    // Release the newer source first, then wait past the release envelope.
+    if (send(!hostFirst, false) == overflow || process(128) == 0 || buffer.getMagnitude(0, 256) < 1.0e-5f)
+        return false;
+    if (!send(hostFirst, false) || process(128) != 0)
+        return false;
+
+    // A panic must not leave a phantom owner that suppresses the other source.
+    if (!send(hostFirst, true) || process(4) == 0)
+        return false;
+    processor.reset();
+    if (process(1) != 0)
+        return false;
+    return send(!hostFirst, true) && process(4) > 0 && send(!hostFirst, false) && process(128) == 0;
+}
+
+bool transportReleasesLatchedArp(bool stop)
+{
+    struct PlayHead final : juce::AudioPlayHead
+    {
+        PositionInfo position;
+        juce::Optional<PositionInfo> getPosition() const override { return position; }
+    } head;
+    SynthAudioProcessor processor;
+    processor.setPlayHead(&head);
+    if (!writeParameter(processor, "arp.enabled", 1.0f)
+        || !writeParameter(processor, "arp.hold", 1.0f)
+        || !writeParameter(processor, "arp.time_ms", 50.0f)
+        || !writeParameter(processor, "global.sync", 0.0f))
+        return false;
+    processor.prepareToPlay(48000.0, 256);
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    int sample = 0;
+    auto render = [&] {
+        head.position.setTimeInSamples(sample);
+        processor.processBlock(buffer, midi);
+        if (head.position.getIsPlaying())
+            sample += buffer.getNumSamples();
+        return buffer.getMagnitude(0, buffer.getNumSamples());
+    };
+    auto latch = [&] {
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+        midi.addEvent(juce::MidiMessage::noteOff(1, 60), 128);
+        for (int i = 0; i < 128; ++i)
+            render();
+        return render() > 1.0e-5f;
+    };
+    head.position.setIsPlaying(true);
+    if (!latch())
+        return false;
+    if (stop)
+        head.position.setIsPlaying(false);
+    else
+        sample += 48000;
+    for (int i = 0; i < 128; ++i)
+        render();
+    for (int i = 0; i < 24; ++i)
+        if (render() > 1.0e-6f)
+            return false;
+    return latch(); // Auditions still work with the transport parked.
+}
+
 bool editorClosePreservesHostAudio()
 {
     SynthAudioProcessor processor;
@@ -351,16 +434,30 @@ bool editorClosePreservesHostAudio()
     midi.clear();
     for (int block = 0; block < 8; ++block)
         processor.processBlock(buffer, midi);
+    const auto eventsBefore = processor.getDiagnosticsSnapshot().midiEvents;
     {
         std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
         if (editor == nullptr)
             return false;
+        // Press the same C4 as the host and close without a mouse-up.
+        auto* surface = editor->getChildComponent(0);
+        if (surface == nullptr)
+            return false;
+        const juce::Point<float> key { 449.0f, 574.0f };
+        const auto now = juce::Time::getCurrentTime();
+        surface->mouseDown({ juce::Desktop::getInstance().getMainMouseSource(), key, juce::ModifierKeys::leftButtonModifier,
+                             0, 0, 0, 0, 0, surface, surface, now, key, now, 1, false });
+        processor.processBlock(buffer, midi);
     }
-    processor.processBlock(buffer, midi);
-    if (processor.getDiagnosticsSnapshot().activeVoices == 0 || buffer.getMagnitude(0, buffer.getNumSamples()) <= 1.0e-4f)
+    for (int block = 0; block < 256; ++block)
+        processor.processBlock(buffer, midi);
+    if (processor.getDiagnosticsSnapshot().midiEvents != eventsBefore + 2
+        || processor.getDiagnosticsSnapshot().activeVoices == 0 || buffer.getMagnitude(0, buffer.getNumSamples()) <= 1.0e-4f)
         return false;
-    processor.releaseResources();
-    return true;
+    midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+    for (int block = 0; block < 256; ++block)
+        processor.processBlock(buffer, midi);
+    return processor.getDiagnosticsSnapshot().activeVoices == 0;
 }
 
 bool idlePeriodsPreserveArpScheduler()
@@ -566,6 +663,10 @@ bool uiMidiQueue()
         return false;
     buffer.clear();
     processor.processBlock(buffer, hostMidi);
+    // Recovery must release the keyboard voice through the envelope, preserving tails.
+    if (!writeParameter(processor, "layer.1.amp_env.release_ms", 10.0f)
+        || !writeParameter(processor, "layer.2.amp_env.release_ms", 10.0f))
+        return false;
     const auto resumed = processor.submitUiMidiMessage(juce::MidiMessage::noteOn(1, 64, 0.8f));
     buffer.clear();
     processor.processBlock(buffer, hostMidi);
@@ -574,6 +675,10 @@ bool uiMidiQueue()
     const auto releaseRejected = !processor.submitUiMidiMessage(juce::MidiMessage::noteOff(1, 64));
     buffer.clear();
     processor.processBlock(buffer, hostMidi);
+    if (processor.getDiagnosticsSnapshot().activeVoices == 0)
+        return false;
+    for (int block = 0; block < 4; ++block)
+        processor.processBlock(buffer, hostMidi);
     const auto noStuckNotes = processor.getDiagnosticsSnapshot().activeVoices == 0;
     processor.releaseResources();
     return resumed && releaseRejected && noStuckNotes;
@@ -591,8 +696,14 @@ int main()
             passed = false;
         }
     };
-    check(longPresetNameRoundTrip(), "longPresetNameRoundTrip()");
-    check(hostTailIncludesDelayedRelease(), "hostTailIncludesDelayedRelease()");
+    check(longPresetNameRoundTrip(), "round-trip long preset display name through host state");
+    check(hostTailIncludesDelayedRelease(), "host tail covers the delayed release");
+    check(overlappingKeyboardNotes(true, false), "keyboard release preserves the host note");
+    check(overlappingKeyboardNotes(false, false), "host release preserves the keyboard note");
+    check(overlappingKeyboardNotes(true, true), "keyboard overflow preserves the host note");
+    check(editorClosePreservesHostAudio(), "editor close preserves the host note");
+    check(transportReleasesLatchedArp(true), "transport stop clears held arp");
+    check(transportReleasesLatchedArp(false), "transport seek clears held arp");
     if (!passed)
         return 1;
     if (!programPersistence())
@@ -603,11 +714,6 @@ int main()
     if (!presetResetPreservesStoredBaseline())
     {
         std::cerr << "Stored preset baseline/dirty restore contract failed.\n";
-        return 1;
-    }
-    if (!editorClosePreservesHostAudio())
-    {
-        std::cerr << "Closing the editor silenced a held host note.\n";
         return 1;
     }
     if (!idlePeriodsPreserveArpScheduler())

@@ -23,6 +23,7 @@ public:
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
+    void reset() override { requestPanic(); }
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
 
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
@@ -163,6 +164,14 @@ private:
     juce::ValueTree createProgramBankState();
     bool restoreProgramBankState(const juce::ValueTree& bank, juce::String& message);
     void applyPendingProgramRequest();
+    enum class MidiSource { host, keyboard };
+    struct NoteOwners
+    {
+        bool host = false;
+        bool keyboard = false;
+    };
+    std::array<NoteOwners, 128> noteOwners {};
+    void releaseKeyboardNotes() noexcept;
     void drainUiMidiMessages() noexcept;
     std::array<ProgramSlot, programCount> programs;
     ProgramSlot programClipboard;
@@ -412,9 +421,11 @@ private:
 
     void cacheParameterPointers();
     synth::SynthParameters readParameters(float tempoBpm, bool offlineRender) const noexcept;
-    float currentTempoBpm() const noexcept;
+    float updateTransport(int blockSamples) noexcept;
+    bool wasPlaying = false;
+    std::optional<std::int64_t> nextHostSample;
     int tailDrainSamplesFor(const synth::SynthParameters& snapshot) const noexcept;
-    void handleMidiMessage(const juce::MidiMessage& message) noexcept;
+    void handleMidiMessage(const juce::MidiMessage& message, MidiSource source = MidiSource::host) noexcept;
     void handleMappedController(int controllerNumber, int controllerValue) noexcept;
     synth::RenderStats renderSegment(juce::AudioBuffer<float>& buffer, int startSample, int numSamples) noexcept;
     void setPresetMetadata(const juce::String& presetName,

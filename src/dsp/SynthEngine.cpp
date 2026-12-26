@@ -78,7 +78,7 @@ void SynthEngine::noteOn(int midiNote, float velocity) noexcept
     triggerDirectNoteOn(midiNote, velocity);
 }
 
-void SynthEngine::noteOff(int midiNote) noexcept
+void SynthEngine::noteOff(int midiNote, bool allowArpHold) noexcept
 {
     if (midiNote < 0 || midiNote >= static_cast<int>(inputHeldNotes.size()))
         return;
@@ -90,7 +90,7 @@ void SynthEngine::noteOff(int midiNote) noexcept
 
     if (parameters.arp.enabled)
     {
-        arpeggiator.noteOff(midiNote, parameters.arp.hold);
+        arpeggiator.noteOff(midiNote, allowArpHold && parameters.arp.hold);
         return;
     }
 

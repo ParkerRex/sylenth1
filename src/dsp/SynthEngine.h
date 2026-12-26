@@ -26,7 +26,7 @@ public:
     void reset() noexcept;
 
     void noteOn(int midiNote, float velocity) noexcept;
-    void noteOff(int midiNote) noexcept;
+    void noteOff(int midiNote, bool allowArpHold = true) noexcept;
     void setSustainPedal(bool down) noexcept;
     void setPitchBend(float normalizedBipolar) noexcept;
     void setModWheel(float normalized) noexcept;
