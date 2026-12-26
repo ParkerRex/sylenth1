@@ -46,6 +46,8 @@ auval -v aumu SynA PkRx
 
 ## Uninstall
 
+Only the no-argument command removes bundles. Use `--help` for usage. Unknown or extra arguments exit with status 2 before any removal.
+
 Preview removal:
 
 ```bash

@@ -62,10 +62,14 @@ cmake -S . -B "${BUILD_DIR}" \
 cmake --build "${BUILD_DIR}" --config Debug
 ctest --test-dir "${BUILD_DIR}" -C Debug --output-on-failure
 
-RENDER_EXE="${BUILD_DIR}/SynthiaRender"
-if [[ ! -x "${RENDER_EXE}" && -x "${BUILD_DIR}/Debug/SynthiaRender" ]]; then
-    RENDER_EXE="${BUILD_DIR}/Debug/SynthiaRender"
-fi
+RENDER_EXE="$(python3 - "$BUILD_DIR" <<'PYTHON'
+import sys
+from pathlib import Path
+sys.path.insert(0, "scripts")
+from release_support import renderer_executable
+print(renderer_executable(Path(sys.argv[1]), "Debug"))
+PYTHON
+)"
 "${RENDER_EXE}" --suite core --output-dir "${BUILD_DIR}/reports/core"
 
 if [[ "${RUN_CLANG_TIDY}" -eq 1 ]]; then

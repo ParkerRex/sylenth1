@@ -196,6 +196,8 @@ scripts/compare-ableton-bounce-realtime.py --self-test --output build/reports/ab
 
 The current smoke render is intentionally note-less and proves initialization, finite output, report writing, and command shape.
 
+Required JSON and WAV outputs must open, write and close successfully. An output failure returns a nonzero status and names the path. Check this with `python3 tests/tools/NativeToolingTest.py --renderer ./build/SynthiaRender` (use `./build/Debug/SynthiaRender` for multi-configuration Debug builds). This exercises blocked report and WAV destinations, a successful core run, renderer selection and uninstall arguments in temporary directories. Omit `--renderer` to run just the script checks.
+
 The current contract validation proves:
 
 - unique parameter IDs (the current inventory is reported by `--list-parameters`),
