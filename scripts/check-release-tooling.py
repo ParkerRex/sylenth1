@@ -119,6 +119,22 @@ def main() -> None:
         options.juce_path = None
         (directory / "CMakeCache.txt").write_text("FETCHCONTENT_SOURCE_DIR_JUCE:PATH=/old/checkout\n")
         expect_failure("cached FetchContent JUCE source override", lambda: builder.preflight(options))
+        disconnected_build = directory / "disconnected-cmake"
+        stale_source = disconnected_build / "_deps/juce-src"
+        stale_source.mkdir(parents=True)
+        (stale_source / "CMakeLists.txt").write_text("message(FATAL_ERROR \"stale JUCE source was evaluated\")\n")
+        (disconnected_build / "CMakeCache.txt").write_text("FETCHCONTENT_FULLY_DISCONNECTED:BOOL=ON\n")
+        options.build_dir = disconnected_build
+        expect_failure("fully disconnected stale populated JUCE cache", lambda: builder.preflight(options))
+        options.build_dir = directory
+        try:
+            run("cmake", "-S", ROOT, "-B", disconnected_build, "-DFETCHCONTENT_FULLY_DISCONNECTED=ON")
+        except RuntimeError as error:
+            if "FETCHCONTENT_FULLY_DISCONNECTED can retain stale JUCE sources" not in str(error):
+                raise
+            print("PASS: fully disconnected populated cache rejected before evaluation")
+        else:
+            raise RuntimeError("accepted fully disconnected populated cache")
         # Configure must stop before even attempting to fetch the retired dependency.
         stale_build = directory / "stale-cmake"
         try:

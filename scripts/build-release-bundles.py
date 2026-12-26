@@ -64,6 +64,9 @@ def preflight(args: argparse.Namespace) -> dict[str, str]:
     cache = cache_values(args.build_dir)
     if cache.get("FETCHCONTENT_SOURCE_DIR_JUCE"):
         raise RuntimeError("release build cannot reuse FETCHCONTENT_SOURCE_DIR_JUCE; choose a fresh --build-dir or clear the override and use --juce-path")
+    disconnected = cache.get("FETCHCONTENT_FULLY_DISCONNECTED", "").upper()
+    if disconnected not in ("", "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND") and not disconnected.endswith("-NOTFOUND"):
+        raise RuntimeError("release build cannot reuse FETCHCONTENT_FULLY_DISCONNECTED; clear it or choose a fresh --build-dir")
     cached_source = cache.get("CMAKE_HOME_DIRECTORY")
     if cached_source and Path(cached_source).resolve() != ROOT:
         raise RuntimeError("CMake cache belongs to another checkout; choose a fresh --build-dir")

@@ -34,6 +34,9 @@ endif()
 if(NOT SYNTHIA_JUCE_PATH AND FETCHCONTENT_SOURCE_DIR_JUCE)
     message(FATAL_ERROR "FETCHCONTENT_SOURCE_DIR_JUCE bypasses the pinned JUCE fetch; clear it with -U FETCHCONTENT_SOURCE_DIR_JUCE, or use SYNTHIA_JUCE_PATH for an explicit local development checkout.")
 endif()
+if(NOT SYNTHIA_JUCE_PATH AND FETCHCONTENT_FULLY_DISCONNECTED)
+    message(FATAL_ERROR "FETCHCONTENT_FULLY_DISCONNECTED can retain stale JUCE sources; clear it with -U FETCHCONTENT_FULLY_DISCONNECTED, or use SYNTHIA_JUCE_PATH for an explicit local development checkout.")
+endif()
 
 if(SYNTHIA_ENABLE_ASAN)
     add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
@@ -57,6 +60,22 @@ else()
         GIT_TAG ${SYNTHIA_JUCE_GIT_TAG}
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(JUCE)
+    # Even a populated FetchContent cache must resolve to the pinned commit.
+    # This also catches updates-disconnected mode retaining an old checkout.
+    find_package(Git REQUIRED)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" -C "${juce_SOURCE_DIR}" rev-parse HEAD
+        RESULT_VARIABLE SYNTHIA_JUCE_GIT_RESULT
+        OUTPUT_VARIABLE SYNTHIA_JUCE_RESOLVED_COMMIT
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT SYNTHIA_JUCE_GIT_RESULT EQUAL 0)
+        message(FATAL_ERROR "Cannot verify resolved JUCE fetch; use a fresh build directory.")
+    endif()
+    if(SYNTHIA_JUCE_GIT_TAG STREQUAL "8.0.18-security" AND
+       NOT SYNTHIA_JUCE_RESOLVED_COMMIT STREQUAL "e929d107f59a7d14d826236bbe66fcc4ee46fdc8")
+        message(FATAL_ERROR "Resolved JUCE source is not the pinned 8.0.18-security commit; use a fresh build directory or re-enable FetchContent updates.")
+    endif()
+    message(STATUS "Synthia JUCE resolved commit: ${SYNTHIA_JUCE_RESOLVED_COMMIT}")
 endif()
 
 set(SYNTHIA_COMMON_SOURCES

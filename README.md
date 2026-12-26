@@ -40,7 +40,7 @@ cmake --build build --config Debug -j 6
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-The default configure fetches pinned JUCE `8.0.18-security`. An existing checkout can be supplied using `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE`. Existing build directories cached on 8.0.13 must be reset with `cmake -S . -B build -U SYNTHIA_JUCE_GIT_TAG` before running the quality gate. Clear a cached `FETCHCONTENT_SOURCE_DIR_JUCE` with `-U FETCHCONTENT_SOURCE_DIR_JUCE`; use the explicit `SYNTHIA_JUCE_PATH` option for local development.
+The default configure fetches pinned JUCE `8.0.18-security`. An existing checkout can be supplied using `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE`. Existing build directories cached on 8.0.13 must be reset with `cmake -S . -B build -U SYNTHIA_JUCE_GIT_TAG` before running the quality gate. Clear a cached `FETCHCONTENT_SOURCE_DIR_JUCE` or `FETCHCONTENT_FULLY_DISCONNECTED` with `-U FETCHCONTENT_SOURCE_DIR_JUCE -U FETCHCONTENT_FULLY_DISCONNECTED`; use the explicit `SYNTHIA_JUCE_PATH` option for local development. The default fetch verifies the actual pinned JUCE commit after resolving the dependency.
 
 Run the repository quality gate after changes:
 
