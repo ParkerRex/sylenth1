@@ -111,6 +111,15 @@ SynthAudioProcessor::PresetListItem makeInvalidPresetListItem(const synth::Prese
     item.factory = source == synth::PresetSource::Factory;
     return item;
 }
+
+constexpr int maxProgramNameLength = 128;
+
+juce::String programNameForPreset(const juce::String& name)
+{
+    const auto label = name.trim().substring(0, maxProgramNameLength).trimEnd();
+    return label.isEmpty() ? juce::String("Init") : label;
+}
+
 float longestVoiceReleaseMs(const synth::SynthParameters& parameters) noexcept
 {
     auto release = parameters.modEnv.releaseMs;
@@ -141,7 +150,7 @@ SynthAudioProcessor::SynthAudioProcessor()
         if (loaded.loaded)
         {
             auto& slot = programs[static_cast<std::size_t>(factoryIndex++)];
-            slot.name = juce::String(loaded.displayName);
+            slot.name = programNameForPreset(juce::String(loaded.displayName));
             slot.state = loaded.state.createCopy();
             slot.baseline = slot.state.createCopy();
         }
@@ -1614,7 +1623,7 @@ bool SynthAudioProcessor::applyPreparedPresetState(const juce::ValueTree& state,
         program.state = state.createCopy();
         if (updateProgramBaseline || !program.baseline.isValid())
             program.baseline = state.createCopy();
-        program.name = presetName;
+        program.name = programNameForPreset(presetName);
     }
     message = status;
     setPresetMetadata(presetName, message, presetFilePath);
@@ -1746,7 +1755,7 @@ const juce::String SynthAudioProcessor::getProgramName(int index)
 void SynthAudioProcessor::changeProgramName(int index, const juce::String& name)
 {
     const juce::ScopedLock operationLock(programLock);
-    const auto trimmed = name.trim().substring(0, 128);
+    const auto trimmed = name.trim().substring(0, maxProgramNameLength).trimEnd();
     if (index < 0 || index >= programCount || trimmed.isEmpty())
         return;
     {
@@ -1762,7 +1771,7 @@ void SynthAudioProcessor::storeCurrentProgram()
     const juce::ScopedLock operationLock(programLock);
     auto state = parameters.copyState().createCopy();
     state.removeChild(state.getChildWithName("PROGRAM_BANK"), nullptr);
-    const auto name = getCurrentPresetName();
+    const auto name = programNameForPreset(getCurrentPresetName());
     const juce::ScopedLock lock(programLock);
     auto& slot = programs[static_cast<std::size_t>(getCurrentProgram())];
     slot.state = state;
@@ -1928,7 +1937,7 @@ bool SynthAudioProcessor::restoreProgramBankState(const juce::ValueTree& bank, j
         }
         seen[static_cast<std::size_t>(index)] = true;
         const auto name = entry.getProperty("name").toString().trim();
-        if (name.isEmpty() || name.length() > 128 || entry.getNumChildren() > 2)
+        if (name.isEmpty() || name.length() > maxProgramNameLength || entry.getNumChildren() > 2)
         {
             message = "Invalid program name or state";
             return false;
@@ -2040,6 +2049,13 @@ bool SynthAudioProcessor::saveProgramBank(const juce::File& file, bool overwrite
 
 void SynthAudioProcessor::applyPendingProgramRequest()
 {
+    // A restore must be able to cancel a queued request until selection owns the lock.
+    if (requestedProgram.load(std::memory_order_acquire) < 0)
+        return;
+    const juce::ScopedTryLock operationLock(programLock);
+    if (!operationLock.isLocked())
+        return;
+
     const auto requested = requestedProgram.exchange(-1, std::memory_order_acq_rel);
     if (requested >= 0)
     {

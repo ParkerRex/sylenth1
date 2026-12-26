@@ -286,6 +286,26 @@ bool presetResetPreservesStoredBaseline()
     return true;
 }
 
+bool longPresetNameRoundTrip()
+{
+    SynthAudioProcessor source;
+    juce::TemporaryFile preset(".SynthiaPreset");
+    juce::String message;
+    const auto name = juce::String::repeatedString("Long name ", 16) + "End";
+    if (!source.selectProgram(275, message)
+        || !writeParameter(source, "layer.1.osc.1.octave", 2.0f)
+        || !source.savePresetFile(preset.getFile(), name, message)
+        || !source.loadPresetFile(preset.getFile(), message))
+        return false;
+    juce::MemoryBlock state;
+    source.getStateInformation(state);
+    SynthAudioProcessor restored;
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    return restored.getCurrentProgram() == 275 && restored.getCurrentPresetName() == name
+        && restored.getProgramName(275) == name.substring(0, 128).trimEnd()
+        && parameterMatches(restored, "layer.1.osc.1.octave", 2.0f);
+}
+
 bool editorClosePreservesHostAudio()
 {
     SynthAudioProcessor processor;
@@ -529,6 +549,17 @@ bool uiMidiQueue()
 int main()
 {
     juce::ScopedJuceInitialiser_GUI initialise;
+    auto passed = true;
+    auto check = [&](bool result, const char* label) {
+        if (!result)
+        {
+            std::cerr << "Failed: " << label << "\n";
+            passed = false;
+        }
+    };
+    check(longPresetNameRoundTrip(), "longPresetNameRoundTrip()");
+    if (!passed)
+        return 1;
     if (!programPersistence())
     {
         std::cerr << "Program boundary, copy/paste, host-state and bank-file persistence failed.\n";
