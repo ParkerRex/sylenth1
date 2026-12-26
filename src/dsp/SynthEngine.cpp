@@ -139,7 +139,14 @@ void SynthEngine::panic() noexcept
     fx.reset();
 }
 
-void SynthEngine::setParameters(const SynthParameters& newParameters) noexcept
+bool SynthEngine::needsVoiceAfterSteal(int midiNote) const noexcept
+{
+    // Only direct polyphonic inputs map one pitch to an independently stealable voice.
+    return parameters.voiceMode == VoiceMode::Poly && !parameters.arp.enabled
+        && !parameters.chord.enabled && !hasActiveVoiceForNote(midiNote);
+}
+
+bool SynthEngine::setParameters(const SynthParameters& newParameters) noexcept
 {
     const SynthParameters defaults;
     const auto arpWasEnabled = parameters.arp.enabled;
@@ -411,6 +418,7 @@ void SynthEngine::setParameters(const SynthParameters& newParameters) noexcept
     }
 
     voices.syncVoiceLimit(parameters);
+    return arpWasEnabled && arpHoldWasEnabled && (!arpHoldActive() || chordConfigChanged);
 }
 
 void SynthEngine::advanceIdleModulators(int numSamples) noexcept

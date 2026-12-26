@@ -165,10 +165,11 @@ private:
     bool restoreProgramBankState(const juce::ValueTree& bank, juce::String& message);
     void applyPendingProgramRequest();
     enum class MidiSource { host, keyboard };
+    enum class NoteState : std::uint8_t { up, held, latched };
     struct NoteOwners
     {
-        bool host = false;
-        bool keyboard = false;
+        NoteState host = NoteState::up;
+        NoteState keyboard = NoteState::up;
     };
     std::array<NoteOwners, 128> noteOwners {};
     void releaseKeyboardNotes() noexcept;

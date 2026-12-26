@@ -234,7 +234,17 @@ void SynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         engine.panic();
     }
 
-    engine.setParameters(parameterSnapshot);
+    const auto latchesCleared = engine.setParameters(parameterSnapshot);
+    if (latchesCleared)
+    {
+        for (auto& owners : noteOwners)
+        {
+            if (owners.host == NoteState::latched)
+                owners.host = NoteState::up;
+            if (owners.keyboard == NoteState::latched)
+                owners.keyboard = NoteState::up;
+        }
+    }
     drainUiMidiMessages();
 
     if (!hadMidi && engine.getActiveVoiceCount() <= 0 && tailDrainSamplesRemaining <= 0 && !engine.hasPendingArpeggiatorEvents())
@@ -318,18 +328,19 @@ void SynthAudioProcessor::handleMidiMessage(const juce::MidiMessage& message, Mi
         if (note < 0 || note >= static_cast<int>(noteOwners.size()))
             return;
         auto& owners = noteOwners[static_cast<std::size_t>(note)];
-        auto& held = source == MidiSource::host ? owners.host : owners.keyboard;
+        auto& state = source == MidiSource::host ? owners.host : owners.keyboard;
+        const auto other = source == MidiSource::host ? owners.keyboard : owners.host;
         if (message.isNoteOn())
         {
-            // Share a pitch across sources, but keep same-source retriggers.
-            if (held || (!owners.host && !owners.keyboard))
+            // A held key can outlive its voice. Share only when the pitch is still sounding.
+            if (state == NoteState::held || other != NoteState::held || engine.needsVoiceAfterSteal(note))
                 engine.noteOn(note, message.getFloatVelocity());
-            held = true;
+            state = NoteState::held;
         }
-        else if (held)
+        else if (state == NoteState::held)
         {
-            held = false;
-            if (!owners.host && !owners.keyboard)
+            state = engine.arpHoldActive() ? NoteState::latched : NoteState::up;
+            if (other != NoteState::held)
                 engine.noteOff(note);
         }
     }
@@ -2164,9 +2175,9 @@ void SynthAudioProcessor::releaseKeyboardNotes() noexcept
     for (std::size_t note = 0; note < noteOwners.size(); ++note)
     {
         auto& owners = noteOwners[note];
-        if (owners.keyboard && !owners.host)
-            engine.noteOff(static_cast<int>(note), false);
-        owners.keyboard = false;
+        if (owners.keyboard != NoteState::up && owners.host != NoteState::held)
+            engine.noteOff(static_cast<int>(note), owners.host == NoteState::latched);
+        owners.keyboard = NoteState::up;
     }
 }
 

@@ -355,7 +355,7 @@ bool overlappingKeyboardNotes(bool hostFirst, bool overflow)
         const auto event = down ? juce::MidiMessage::noteOn(1, 60, 0.8f) : juce::MidiMessage::noteOff(1, 60);
         return host ? midi.addEvent(event, 0) : processor.submitUiMidiMessage(event);
     };
-    if (!send(hostFirst, true) || process(4) == 0 || !send(!hostFirst, true) || process(4) == 0)
+    if (!send(hostFirst, true) || process(4) != 1 || !send(!hostFirst, true) || process(4) != 1)
         return false;
     if (overflow)
         for (int i = 0; i < 512; ++i)
@@ -374,6 +374,107 @@ bool overlappingKeyboardNotes(bool hostFirst, bool overflow)
     if (process(1) != 0)
         return false;
     return send(!hostFirst, true) && process(4) > 0 && send(!hostFirst, false) && process(128) == 0;
+}
+
+bool sharedNoteAfterSteal(bool hostFirst)
+{
+    SynthAudioProcessor processor;
+    if (!writeParameter(processor, "voice.mode", 2.0f)
+        || !writeParameter(processor, "voice.polyphony", 1.0f))
+        return false;
+    processor.prepareToPlay(48000.0, 256);
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    auto send = [&](bool host, int note, bool down) {
+        const auto event = down ? juce::MidiMessage::noteOn(1, note, 0.8f) : juce::MidiMessage::noteOff(1, note);
+        return host ? midi.addEvent(event, 0) : processor.submitUiMidiMessage(event);
+    };
+    auto voices = [&](int blocks) {
+        for (int i = 0; i < blocks; ++i)
+            processor.processBlock(buffer, midi);
+        return processor.getDiagnosticsSnapshot().activeVoices;
+    };
+
+    // A held C4 loses the only voice to D4. The second owner must sound C4 again.
+    if (!send(hostFirst, 60, true) || voices(4) != 1
+        || !send(!hostFirst, 62, true) || voices(4) != 1
+        || !send(!hostFirst, 62, false) || voices(128) != 0)
+        return false;
+    if (!send(!hostFirst, 60, true) || voices(4) != 1 || buffer.getMagnitude(0, 256) < 1.0e-5f)
+    {
+        std::cerr << "Second owner failed to sound the stolen C4.\n";
+        return false;
+    }
+    return send(hostFirst, 60, false) && voices(128) == 1 && send(!hostFirst, 60, false) && voices(128) == 0;
+}
+
+bool recoverKeyboardArpLatch(bool overflow)
+{
+    SynthAudioProcessor processor;
+    if (!writeParameter(processor, "arp.enabled", 1.0f)
+        || !writeParameter(processor, "arp.hold", 1.0f)
+        || !writeParameter(processor, "arp.mode", 9.0f) // StepChord sounds every latched pitch together.
+        || !writeParameter(processor, "arp.time_ms", 50.0f)
+        || !writeParameter(processor, "arp.gate", 0.5f)
+        || !writeParameter(processor, "global.sync", 0.0f)
+        || !writeParameter(processor, "layer.1.amp_env.release_ms", 1.0f)
+        || !writeParameter(processor, "layer.2.amp_env.release_ms", 1.0f))
+        return false;
+    processor.prepareToPlay(48000.0, 240);
+    juce::AudioBuffer<float> buffer(2, 240);
+    juce::MidiBuffer midi;
+    auto peakVoices = [&] {
+        int peak = 0;
+        for (int block = 0; block < 30; ++block)
+        {
+            processor.processBlock(buffer, midi);
+            if (block >= 10)
+                peak = std::max(peak, processor.getDiagnosticsSnapshot().activeVoices);
+        }
+        return peak;
+    };
+
+    auto recover = [&](int note) {
+        if (!overflow)
+            return processor.submitUiMidiMessage(juce::MidiMessage::allSoundOff(1));
+        for (int i = 0; i < 512; ++i)
+            processor.submitUiMidiMessage(juce::MidiMessage::controllerEvent(1, 2, 0));
+        return !processor.submitUiMidiMessage(juce::MidiMessage::noteOff(1, note));
+    };
+
+    // Recover a released keyboard C4 and a held G4 while host D4 is held and E4 latched.
+    midi.addEvent(juce::MidiMessage::noteOn(1, 62, 0.8f), 0);
+    midi.addEvent(juce::MidiMessage::noteOn(1, 64, 0.8f), 0);
+    midi.addEvent(juce::MidiMessage::noteOff(1, 64), 120);
+    if (!processor.submitUiMidiMessage(juce::MidiMessage::noteOn(1, 60, 0.8f))
+        || !processor.submitUiMidiMessage(juce::MidiMessage::noteOff(1, 60))
+        || !processor.submitUiMidiMessage(juce::MidiMessage::noteOn(1, 67, 0.8f))
+        || peakVoices() != 4 || !recover(67))
+        return false;
+    const auto remaining = peakVoices();
+    if (remaining != 2)
+    {
+        std::cerr << "Expected only the two host pitches after keyboard recovery, got " << remaining << "\n";
+        return false;
+    }
+    // Sharing E4 must neither add a third pitch nor let recovery erase the host latch.
+    if (!processor.submitUiMidiMessage(juce::MidiMessage::noteOn(1, 64, 0.8f))
+        || peakVoices() != 2 || !recover(64) || peakVoices() != 2
+        || !writeParameter(processor, "arp.hold", 0.0f) || peakVoices() != 1)
+        return false;
+    midi.addEvent(juce::MidiMessage::noteOff(1, 62), 0);
+    // Cycling Hold must discard the old host latch before the keyboard reuses E4.
+    if (peakVoices() != 0 || !writeParameter(processor, "arp.hold", 1.0f)
+        || !processor.submitUiMidiMessage(juce::MidiMessage::noteOn(1, 64, 0.8f))
+        || peakVoices() != 1 || !recover(64) || peakVoices() != 0)
+        return false;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+    midi.addEvent(juce::MidiMessage::noteOff(1, 60), 120);
+    if (peakVoices() != 1)
+        return false;
+    processor.reset();
+    return peakVoices() == 0 && processor.submitUiMidiMessage(juce::MidiMessage::noteOn(1, 60, 0.8f))
+        && peakVoices() == 1 && recover(60) && peakVoices() == 0;
 }
 
 bool transportReleasesLatchedArp(bool stop)
@@ -409,7 +510,8 @@ bool transportReleasesLatchedArp(bool stop)
         return render() > 1.0e-5f;
     };
     head.position.setIsPlaying(true);
-    if (!latch())
+    if (!processor.submitUiMidiMessage(juce::MidiMessage::noteOn(1, 67, 0.8f))
+        || !processor.submitUiMidiMessage(juce::MidiMessage::noteOff(1, 67)) || !latch())
         return false;
     if (stop)
         head.position.setIsPlaying(false);
@@ -696,6 +798,10 @@ int main()
             passed = false;
         }
     };
+    check(sharedNoteAfterSteal(false), "host reclaims stolen keyboard pitch");
+    check(sharedNoteAfterSteal(true), "keyboard reclaims stolen host pitch");
+    check(recoverKeyboardArpLatch(false), "keyboard all-sound-off preserves host arp pitches");
+    check(recoverKeyboardArpLatch(true), "keyboard overflow preserves host arp pitches");
     check(longPresetNameRoundTrip(), "round-trip long preset display name through host state");
     check(hostTailIncludesDelayedRelease(), "host tail covers the delayed release");
     check(overlappingKeyboardNotes(true, false), "keyboard release preserves the host note");

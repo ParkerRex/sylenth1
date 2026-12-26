@@ -33,7 +33,10 @@ public:
     void setAftertouch(float normalized) noexcept;
     void allNotesOff() noexcept;
     void panic() noexcept;
-    void setParameters(const SynthParameters& newParameters) noexcept;
+    // Returns true when an arp rebuild discarded previously latched inputs.
+    bool setParameters(const SynthParameters& newParameters) noexcept;
+    bool arpHoldActive() const noexcept { return parameters.arp.enabled && parameters.arp.hold; }
+    bool needsVoiceAfterSteal(int midiNote) const noexcept;
 
     RenderStats process(float* left, float* right, int numSamples) noexcept;
     void advanceIdleModulators(int numSamples) noexcept;
