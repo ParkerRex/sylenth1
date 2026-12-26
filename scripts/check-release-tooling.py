@@ -107,6 +107,16 @@ def main() -> None:
                                      team_id=None, notary_profile=None)
         expect_failure("missing distribution credentials", lambda: builder.preflight(options))
         options.signing_mode = "developer"
+        juce_checkout = directory / "juce"
+        header = juce_checkout / "modules/juce_core/system/juce_StandardHeader.h"
+        header.parent.mkdir(parents=True)
+        options.juce_path = juce_checkout
+        header.write_text("#define JUCE_MAJOR_VERSION 8\n#define JUCE_MINOR_VERSION 0\n#define JUCE_BUILDNUMBER 13\n")
+        expect_failure("outdated JUCE checkout", lambda: builder.preflight(options))
+        header.write_text("#define JUCE_MAJOR_VERSION 8\n#define JUCE_MINOR_VERSION 0\n#define JUCE_BUILDNUMBER 18\n")
+        builder.preflight(options)
+        print("PASS: JUCE 8.0.18 version macros accepted for the pinned security tag")
+        options.juce_path = None
         (directory / "CMakeCache.txt").write_text("CMAKE_HOME_DIRECTORY:INTERNAL=/unrelated/checkout\n")
         expect_failure("foreign-checkout CMake cache", lambda: builder.preflight(options))
     print("Release tooling fixtures passed; no installed plugin or credential was accessed.")

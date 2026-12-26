@@ -4,13 +4,13 @@ Synthia builds native AU, VST3, and standalone macOS binaries. The local release
 
 ## Supported build target
 
-Release candidates target macOS **11.0 or later**, with both `arm64` and `x86_64` in every Mach-O code item. This is a conservative shared deployment floor: Apple Silicon starts at macOS 11 and JUCE 8.0.13 supports this target. CMake sets the floor before `project()` so it cannot silently inherit the build machine's OS version. The release command explicitly sets both the floor and architectures.
+Release candidates target macOS **11.0 or later**, with both `arm64` and `x86_64` in every Mach-O code item. This is a conservative shared deployment floor: Apple Silicon starts at macOS 11 and JUCE 8.0.18-security supports this target. CMake sets the floor before `project()` so it cannot silently inherit the build machine's OS version. The release command explicitly sets both the floor and architectures.
 
 The floor is a build contract. Native Intel hardware, the oldest supported OS, and current Ableton AU/VST3 validation remain release acceptance checks. A universal binary and passing tests on one Apple Silicon Mac do not prove these other systems.
 
-The dependency remains pinned to JUCE `8.0.13`. A clean checkout fetches that tag. `--juce-path /absolute/path/to/JUCE` allows an existing local checkout with the same version; the release tool checks its version macros. CMake 3.24+, Python 3, Xcode command-line tools, and a macOS SDK are required.
+The dependency remains pinned to JUCE `8.0.18-security`. A clean checkout fetches that tag. `--juce-path /absolute/path/to/JUCE` allows an existing local checkout from that tag; the release tool checks its numeric version macros (8.0.18). CMake 3.24+, Python 3, Xcode command-line tools, and a macOS SDK are required.
 
-JUCE's documented build requirements and deployment targets are in the [pinned README](https://github.com/juce-framework/JUCE/blob/8.0.13/README.md). Synthia's C++20 build and native Apple Silicon target deliberately use the newer shared floor above.
+JUCE's documented build requirements and deployment targets are in the [pinned README](https://github.com/juce-framework/JUCE/blob/8.0.18-security/README.md). Synthia's C++20 build and native Apple Silicon target deliberately use the newer shared floor above.
 
 ## Developer host-validation build
 

@@ -23,7 +23,7 @@ option(SYNTHIA_ENABLE_TESTS "Build synthia tests" ON)
 option(SYNTHIA_ENABLE_COPY_AFTER_BUILD "Copy plugin bundles after build" OFF)
 option(SYNTHIA_ENABLE_ASAN "Build with AddressSanitizer enabled" OFF)
 option(SYNTHIA_ENABLE_UBSAN "Build with UndefinedBehaviorSanitizer enabled" OFF)
-set(SYNTHIA_JUCE_GIT_TAG "8.0.13" CACHE STRING "JUCE git tag used when SYNTHIA_JUCE_PATH is not set")
+set(SYNTHIA_JUCE_GIT_TAG "8.0.18-security" CACHE STRING "JUCE git tag used when SYNTHIA_JUCE_PATH is not set")
 set(SYNTHIA_JUCE_PATH "" CACHE PATH "Optional local JUCE checkout")
 
 if(SYNTHIA_ENABLE_ASAN)

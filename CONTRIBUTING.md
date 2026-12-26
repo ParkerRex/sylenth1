@@ -20,7 +20,7 @@ The upstream default branch is currently `master`. `origin` is your fork and `up
 
 ## Build and verify your change
 
-Native development uses macOS, Xcode Command Line Tools, CMake 3.24 or newer, a C++20 compiler, and Python 3. CMake fetches pinned JUCE 8.0.13; pass `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE` to use a local checkout.
+Native development uses macOS, Xcode Command Line Tools, CMake 3.24 or newer, a C++20 compiler, and Python 3. CMake fetches pinned JUCE 8.0.18-security; pass `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE` to use a local checkout.
 
 ```sh
 cmake -S . -B build -DSYNTHIA_ENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Debug

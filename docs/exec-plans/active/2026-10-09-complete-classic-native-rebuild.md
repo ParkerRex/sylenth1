@@ -103,7 +103,7 @@ Engine and contract owners agree on structs and IDs before editor and validation
 
 Work from `/Users/parkerrex/Developer/synthia`, on `master`. The owner-authorized landing fast-forwarded the existing tested rebuild without changing its code.
 
-The extra integration worktree was archived after its commits were pushed. Disposable build directories and dependency caches were removed at the owner's request to recover disk space. CMake can fetch pinned JUCE 8.0.13 on the next authorized build; do not assume a retained `build/_deps/juce-src` checkout. Run one coordinated build at a time with bounded parallelism.
+The extra integration worktree was archived after its commits were pushed. Disposable build directories and dependency caches were removed at the owner's request to recover disk space. CMake can fetch pinned JUCE 8.0.18-security on the next authorized build; do not assume a retained `build/_deps/juce-src` checkout. Run one coordinated build at a time with bounded parallelism.
 
 Validation reports, qualification sets, rollback copies, and the latest developer package were copied and verified under this checkout's `build/reports` and `build/release-artifacts`. Older build reports are under `build/reports/historical-builds`; prior primary-checkout reports are under `build/reports/original-checkout-reports`. Temporary session files were verified and compressed into `build/reports/session-temporary-files-2026-10-09.tar.gz` before their originals were removed. These generated records remain local; source, documentation, presets, tests, and screenshots are pushed to GitHub.
 

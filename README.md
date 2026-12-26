@@ -40,7 +40,7 @@ cmake --build build --config Debug -j 6
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-The default configure fetches pinned JUCE `8.0.13`. An existing checkout can be supplied using `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE`.
+The default configure fetches pinned JUCE `8.0.18-security`. An existing checkout can be supplied using `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE`.
 
 Run the repository quality gate after changes:
 
