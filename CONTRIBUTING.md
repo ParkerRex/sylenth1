@@ -106,13 +106,13 @@ If you already pushed this branch and the rebase changed its history, use `git p
 
 ## Open a pull request
 
-Open a real PR, not a draft, against `ParkerRex/sylenth1`'s `master` branch. Use [GitHub's compare page](https://github.com/ParkerRex/sylenth1/compare) and select your fork and branch, or use the GitHub CLI:
+Open a normal PR with adequate evidence against `ParkerRex/sylenth1`'s `master` branch. Use [GitHub's compare page](https://github.com/ParkerRex/sylenth1/compare) and select your fork and branch, or use the GitHub CLI:
 
 ```sh
 gh pr create --repo ParkerRex/sylenth1 --base master --head YOUR_USERNAME:YOUR_BRANCH --web
 ```
 
-Replace both placeholders; `YOUR_BRANCH` is the branch you pushed, including its `codex/` prefix. The command opens GitHub's creation form. Submit it as a normal pull request.
+Replace both placeholders; `YOUR_BRANCH` is the branch you pushed, including its `codex/` prefix. The command opens GitHub's creation form. Submit it as a normal pull request when the required evidence is available. If material validation cannot be completed, a draft is allowed only with the owner's authorization; state the exact blocker, and do not mark it ready or merge before proof.
 
 Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md). Keep the description short and concrete:
 

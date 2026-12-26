@@ -113,7 +113,7 @@ Use owned or explicitly licensed shipped assets and presets. Vendor screenshots/
 - Do not push unless explicitly asked. Do not merge without the requested disposition.
 - Use conventional commits and short conventional PR titles, for example `fix: release held notes when arp stops`.
 - Check `git status -sb` before staging and stage only intended files. Read every line of the final diff and PR description.
-- Rebase onto the latest upstream default branch, currently `master`, before opening a real PR. Do not open a draft.
+- Rebase onto the latest upstream default branch, currently `master`, before opening a normal PR with adequate evidence. Draft only if material validation is unavailable and the owner authorizes it; state the blocker, and do not mark ready or merge before proof.
 - For portability work, follow the platform evidence and scope requirements in [CONTRIBUTING.md](CONTRIBUTING.md). Keep shared DSP, parameter IDs and preset/state contracts intact. No model-specific workflow is required.
 - Follow [CONTRIBUTING.md](CONTRIBUTING.md) and the PR template: concrete problem/result/cause, observed baseline reproduction and source location for bugs, exact checks/results/tested revision/limits, and brief accurate model/harness disclosure.
 - For performance claims, report measured before/after conditions and tradeoffs. A target is not a result.
