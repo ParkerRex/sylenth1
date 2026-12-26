@@ -22,7 +22,19 @@ The upstream default branch is currently `master`. `origin` is your fork and `up
 
 Check [open issues](https://github.com/ParkerRex/sylenth1/issues) and [pull requests](https://github.com/ParkerRex/sylenth1/pulls) for overlapping work. Agree on the problem and scope before a large change. Fix the smallest thing that actually solves the problem; do not mix platform ports, DSP changes, formatting sweeps, or dependency upgrades.
 
-Humans and agents follow the same expectations: understand the final diff, use the existing architecture, verify behavior, and own any mistakes. No particular AI model or harness is required. If you use a coding agent, the public [T3 Stack file-pr skill](https://github.com/t3dotgg/tstack/blob/main/skills/file-pr/SKILL.md) is a useful reference for preparing a reviewable change; [sol-loop](https://github.com/t3dotgg/tstack/blob/main/skills/sol-loop/SKILL.md) is useful for evidence-led review. These are optional references, not dependencies or executable setup steps. Our approach to craft and ownership is also inspired by [Tobi Lütke's discussion of AI and responsibility](https://fs.blog/knowledge-project-podcast/tobi-lutke-3/). The requirements in this repository take precedence.
+Humans and agents follow the same expectations: understand the final diff, use the existing architecture, verify behavior, and own any mistakes. No particular AI model or harness is required. Our [maintainer notes](docs/maintainer-profile.md) explain the Tobi-inspired contribution philosophy. The following local, tool-neutral workflows adapt Theo Browne's MIT-licensed T3 Stack with Synthia-specific authorization and review gates (see [third-party notice](docs/third-party/tstack-license.md)). They are readable guidance, not executable setup steps.
+
+| Workflow | Use |
+| --- | --- |
+| [file-pr](.codex/skills/file-pr/SKILL.md) | Prepare a focused PR |
+| [sol-loop](.codex/skills/sol-loop/SKILL.md) | Bounded independent review |
+| [babysit-pr](.codex/skills/babysit-pr/SKILL.md) | Review and CI when monitoring is requested |
+| [leaving-pr-comments](.codex/skills/leaving-pr-comments/SKILL.md) | Evidence-backed, attributed feedback |
+| [full-stop](.codex/skills/full-stop/SKILL.md) | Finish through verified handoff |
+| [modernize](.codex/skills/modernize/SKILL.md) | Bring a contribution onto current upstream |
+| [takeover](.codex/skills/takeover/SKILL.md) | Continue existing work with permission |
+
+Read the relevant skill explicitly; the repository requirements and user authorization take precedence.
 
 ## Platform contributions
 
