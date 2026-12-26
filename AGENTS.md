@@ -1,6 +1,6 @@
 # Synthia Agent Guide
 
-Synthia is a C++20/JUCE instrument for macOS AU, VST3, and Standalone. The active release recreates the classic Sylenth1 control surface with owned code and assets. Use simple solutions and plain language.
+Synthia is a C++20/JUCE instrument currently targeting macOS AU, VST3, and Standalone. Linux and Windows portability contributions are welcome but not yet supported releases. The active release recreates the classic Sylenth1 control surface with owned code and assets. Use simple solutions and plain language.
 
 ## Start here
 
@@ -13,6 +13,8 @@ For meaningful work, read these in order:
 5. [docs/VALIDATION.md](docs/VALIDATION.md): tests, renders, and host proof.
 
 Read [docs/PRESET_SCHEMA.md](docs/PRESET_SCHEMA.md) for persistence changes, [docs/CLASSIC_PARITY.md](docs/CLASSIC_PARITY.md) for reference claims, and [docs/BUILD_RELEASE.md](docs/BUILD_RELEASE.md) for packaging. [CONTRIBUTING.md](CONTRIBUTING.md) covers submitting a PR; [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md) covers UI captures.
+
+For contributor craft and review, read [maintainer notes](docs/maintainer-profile.md) and the workflow index in [CONTRIBUTING.md](CONTRIBUTING.md). The bundled T3 Stack adaptations are tool-neutral and grant no extra permissions.
 
 For Apple HIG interface design or review, use [apple-hig-expert](.codex/skills/apple-hig-expert/SKILL.md). It applies current macOS guidance to JUCE and AU/VST3 editors while preserving `SPEC.md` as the product authority.
 
@@ -111,7 +113,8 @@ Use owned or explicitly licensed shipped assets and presets. Vendor screenshots/
 - Do not push unless explicitly asked. Do not merge without the requested disposition.
 - Use conventional commits and short conventional PR titles, for example `fix: release held notes when arp stops`.
 - Check `git status -sb` before staging and stage only intended files. Read every line of the final diff and PR description.
-- Rebase onto the latest upstream default branch, currently `master`, before opening a real PR. Do not open a draft.
+- Rebase onto the latest upstream default branch, currently `master`, before opening a normal PR with adequate evidence. Draft only if material validation is unavailable and the owner authorizes it; state the blocker, and do not mark ready or merge before proof.
+- For portability work, follow the platform evidence and scope requirements in [CONTRIBUTING.md](CONTRIBUTING.md). Keep shared DSP, parameter IDs and preset/state contracts intact. No model-specific workflow is required.
 - Follow [CONTRIBUTING.md](CONTRIBUTING.md) and the PR template: concrete problem/result/cause, observed baseline reproduction and source location for bugs, exact checks/results/tested revision/limits, and brief accurate model/harness disclosure.
 - For performance claims, report measured before/after conditions and tradeoffs. A target is not a result.
 - When asked to monitor a PR, check new bot findings against source, fix real issues, explain false positives, and stay quiet when nothing changes. Stop when review bots are green on the latest commit; merge only if authorized.

@@ -18,6 +18,36 @@ git switch -c codex/describe-your-change upstream/master
 
 The upstream default branch is currently `master`. `origin` is your fork and `upstream` is Parker's repository. Use a precise branch name such as `codex/fix-program-reset`. Preserve any existing uncommitted work before switching branches or rebasing.
 
+## Before editing
+
+Check [open issues](https://github.com/ParkerRex/sylenth1/issues) and [pull requests](https://github.com/ParkerRex/sylenth1/pulls) for overlapping work. Agree on the problem and scope before a large change. Fix the smallest thing that actually solves the problem; do not mix platform ports, DSP changes, formatting sweeps, or dependency upgrades.
+
+Humans and agents follow the same expectations: understand the final diff, use the existing architecture, verify behavior, and own any mistakes. No particular AI model or harness is required. Our [maintainer notes](docs/maintainer-profile.md) explain the Tobi-inspired contribution philosophy. The following local, tool-neutral workflows adapt Theo Browne's MIT-licensed T3 Stack with Synthia-specific authorization and review gates (see [third-party notice](docs/third-party/tstack-license.md)). They are readable guidance, not executable setup steps.
+
+| Workflow | Use |
+| --- | --- |
+| [file-pr](.codex/skills/file-pr/SKILL.md) | Prepare a focused PR |
+| [sol-loop](.codex/skills/sol-loop/SKILL.md) | Bounded independent review |
+| [babysit-pr](.codex/skills/babysit-pr/SKILL.md) | Review and CI when monitoring is requested |
+| [leaving-pr-comments](.codex/skills/leaving-pr-comments/SKILL.md) | Evidence-backed, attributed feedback |
+| [full-stop](.codex/skills/full-stop/SKILL.md) | Finish through verified handoff |
+| [modernize](.codex/skills/modernize/SKILL.md) | Bring a contribution onto current upstream |
+| [takeover](.codex/skills/takeover/SKILL.md) | Continue existing work with permission |
+
+Read the relevant skill explicitly; the repository requirements and user authorization take precedence.
+
+## Platform contributions
+
+macOS remains the current target (AU, VST3, Standalone). Linux and Windows ports are welcome; these are proposed targets, not supported releases. Prefer shared C++20/JUCE code and narrowly scoped platform-specific build or resource handling. Keep the existing parameter IDs, preset/state schema, realtime rules, and macOS formats intact. Avoid introducing a separate DSP engine or copying proprietary material for a port.
+
+For a portability PR, provide:
+- OS/distribution version, CPU architecture, compiler, CMake and JUCE version; exact configure/build commands, including system dependency installation when relevant.
+- Which formats built, which host and version actually scanned/loaded the binary, and whether editor open/close, note playback, bundled preset loading and save/reopen worked.
+- Any platform-specific changes to bundle/resource lookup, and evidence that installed builds find the intended owned resources. Check from a different working directory.
+- Tests run, gaps (including macOS regression proof if you cannot run it), and a small reproduction if the baseline failed.
+
+Keep changes reviewable as source, not opaque binaries or build directories. A successful build on one distro or architecture is not a promise of support on every system. Maintainers decide which platform checks are required for merging and release.
+
 ## Build and verify your change
 
 Native development uses macOS, Xcode Command Line Tools, CMake 3.24 or newer, a C++20 compiler, and Python 3. CMake fetches pinned JUCE 8.0.13; pass `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE` to use a local checkout.
@@ -76,13 +106,13 @@ If you already pushed this branch and the rebase changed its history, use `git p
 
 ## Open a pull request
 
-Open a real PR, not a draft, against `ParkerRex/sylenth1`'s `master` branch. Use [GitHub's compare page](https://github.com/ParkerRex/sylenth1/compare) and select your fork and branch, or use the GitHub CLI:
+Open a normal PR with adequate evidence against `ParkerRex/sylenth1`'s `master` branch. Use [GitHub's compare page](https://github.com/ParkerRex/sylenth1/compare) and select your fork and branch, or use the GitHub CLI:
 
 ```sh
 gh pr create --repo ParkerRex/sylenth1 --base master --head YOUR_USERNAME:YOUR_BRANCH --web
 ```
 
-Replace both placeholders; `YOUR_BRANCH` is the branch you pushed, including its `codex/` prefix. The command opens GitHub's creation form. Submit it as a normal pull request.
+Replace both placeholders; `YOUR_BRANCH` is the branch you pushed, including its `codex/` prefix. The command opens GitHub's creation form. Submit it as a normal pull request when the required evidence is available. If material validation cannot be completed, a draft is allowed only with the owner's authorization; state the exact blocker, and do not mark it ready or merge before proof.
 
 Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md). Keep the description short and concrete:
 
@@ -91,4 +121,4 @@ Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md). Keep the description sh
 - **Performance:** when relevant, include measured before/after results, workload/build/host conditions, and tradeoffs. Do not label estimates as measurements.
 - **Disclosure:** end with a brief accurate account of AI model and harness assistance. If none was used, say so. Do not include private maintainer research or profiles.
 
-Respond to review findings by checking the source and reproducing the issue where possible. Fix real problems; explain why a finding is false when evidence supports that conclusion. Maintainers decide when a PR is ready to merge. Agents must not merge without permission.
+Respond to review findings by checking the source and reproducing the issue where possible. Fix real problems; explain why a finding is false when evidence supports that conclusion. Maintainers decide when a PR is ready to merge. Agents must not merge without permission. Keep review comments actionable and tied to a concrete bug, regression, or missing proof; avoid speculative nits. If the reviewer cannot verify a claim, say why rather than inventing a result. The contributor owns the submitted change regardless of how it was produced.
