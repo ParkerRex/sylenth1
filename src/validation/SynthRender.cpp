@@ -373,7 +373,18 @@ std::string jsonString(const std::filesystem::path& path)
     return jsonString(genericString(path));
 }
 
-void writeSmokeReport(const std::filesystem::path& path, const synth::RenderStats& stats)
+bool finishArtifact(std::ofstream& out, const std::filesystem::path& path)
+{
+    // close() flushes buffered writes and preserves earlier open/write failures.
+    out.close();
+    if (out)
+        return true;
+
+    std::cerr << "Failed to write render artifact " << path << "\n";
+    return false;
+}
+
+bool writeSmokeReport(const std::filesystem::path& path, const synth::RenderStats& stats)
 {
     ensureParentDirectory(path);
 
@@ -387,9 +398,10 @@ void writeSmokeReport(const std::filesystem::path& path, const synth::RenderStat
     out << "  \"peak\": " << stats.peak << ",\n";
     out << "  \"passed\": " << (stats.invalidSamples == 0 ? "true" : "false") << "\n";
     out << "}\n";
+    return finishArtifact(out, path);
 }
 
-void writeParameterReport(const std::filesystem::path& path)
+bool writeParameterReport(const std::filesystem::path& path)
 {
     ensureParentDirectory(path);
 
@@ -424,6 +436,7 @@ void writeParameterReport(const std::filesystem::path& path)
         out << "    \"" << errors[i] << "\"" << (i + 1 == errors.size() ? "\n" : ",\n");
     out << "  ]\n";
     out << "}\n";
+    return finishArtifact(out, path);
 }
 
 int writePresetReport(const std::filesystem::path& path, const std::filesystem::path& presetPath)
@@ -472,7 +485,7 @@ int writePresetReport(const std::filesystem::path& path, const std::filesystem::
     out << "  ]\n";
     out << "}\n";
 
-    return errorCount == 0 ? 0 : 1;
+    return finishArtifact(out, path) && errorCount == 0 ? 0 : 1;
 }
 
 int writeVoiceReport(const std::filesystem::path& path)
@@ -506,7 +519,7 @@ int writeVoiceReport(const std::filesystem::path& path)
     out << "  \"passed\": " << (passed ? "true" : "false") << "\n";
     out << "}\n";
 
-    return passed ? 0 : 1;
+    return finishArtifact(out, path) && passed ? 0 : 1;
 }
 
 float estimateFrequency(const std::vector<float>& samples, double sampleRate)
@@ -803,7 +816,7 @@ int writeOscillatorReport(const std::filesystem::path& path, const std::string& 
     out << "  \"passed\": " << (passed ? "true" : "false") << "\n";
     out << "}\n";
 
-    return passed ? 0 : 1;
+    return finishArtifact(out, path) && passed ? 0 : 1;
 }
 
 float renderFilterEnergy(synth::FilterMode mode, float drive, float resonance, int oversampling)
@@ -875,7 +888,7 @@ int writeFilterReport(const std::filesystem::path& path)
     out << "  \"passed\": " << (passed ? "true" : "false") << "\n";
     out << "}\n";
 
-    return passed ? 0 : 1;
+    return finishArtifact(out, path) && passed ? 0 : 1;
 }
 
 int choiceIndex(const synth::ParameterSpec& spec, const juce::var& value)
@@ -1409,7 +1422,7 @@ void writeLittleEndian32(std::ofstream& out, std::uint32_t value)
     out.put(static_cast<char>((value >> 24u) & 0xffu));
 }
 
-void writeWav16(const std::filesystem::path& path, const std::vector<float>& left,
+bool writeWav16(const std::filesystem::path& path, const std::vector<float>& left,
                 const std::vector<float>& right, int sampleRate)
 {
     ensureParentDirectory(path);
@@ -1440,6 +1453,7 @@ void writeWav16(const std::filesystem::path& path, const std::vector<float>& lef
         writeLittleEndian16(out, static_cast<std::uint16_t>(l));
         writeLittleEndian16(out, static_cast<std::uint16_t>(r));
     }
+    return finishArtifact(out, path);
 }
 
 struct AudioMetrics
@@ -1861,7 +1875,7 @@ int writeModulationReport(const Options& options)
     out << "  \"passed\": " << (passed ? "true" : "false") << "\n";
     out << "}\n";
 
-    return passed ? 0 : 1;
+    return finishArtifact(out, options.output) && passed ? 0 : 1;
 }
 
 enum class PresetRenderVariant
@@ -2262,10 +2276,10 @@ int writeModulationRouteRenderReport(const Options& options)
     out << "  \"passed\": " << boolString(passed) << "\n";
     out << "}\n";
 
-    return passed ? 0 : 1;
+    return finishArtifact(out, options.output) && passed ? 0 : 1;
 }
 
-void writePresetRenderReport(const std::filesystem::path& reportPath,
+bool writePresetRenderReport(const std::filesystem::path& reportPath,
                              const PresetRenderResult& result,
                              const std::filesystem::path& presetPath,
                              const std::filesystem::path& fixturePath,
@@ -2311,6 +2325,7 @@ void writePresetRenderReport(const std::filesystem::path& reportPath,
     out << "  \"invalid_samples\": " << result.metrics.invalid << ",\n";
     out << "  \"passed\": " << boolString(result.passed) << "\n";
     out << "}\n";
+    return finishArtifact(out, reportPath);
 }
 
 int renderPreset(const Options& options)
@@ -2337,10 +2352,11 @@ int renderPreset(const Options& options)
         evaluateWetDifference(result, dryReference);
     }
 
-    writeWav16(options.output, result.left, result.right, result.sampleRate);
-    writePresetRenderReport(options.report, result, options.presetPath, options.fixturePath,
-                            options.output, fxMode, PresetRenderVariant::Default);
-    return result.passed ? 0 : 1;
+    if (!writeWav16(options.output, result.left, result.right, result.sampleRate))
+        return 1;
+    const auto written = writePresetRenderReport(options.report, result, options.presetPath, options.fixturePath,
+                                                 options.output, fxMode, PresetRenderVariant::Default);
+    return written && result.passed ? 0 : 1;
 }
 
 void writeFailureReport(const std::filesystem::path& reportPath, const std::string& suite, const std::string& error)
@@ -2354,6 +2370,7 @@ void writeFailureReport(const std::filesystem::path& reportPath, const std::stri
     out << "  \"error\": " << jsonString(error) << ",\n";
     out << "  \"passed\": false\n";
     out << "}\n";
+    finishArtifact(out, reportPath);
 }
 
 int writeRandomizeReport(const Options& options)
@@ -2446,7 +2463,7 @@ int writeRandomizeReport(const Options& options)
     out << "  \"passed\": " << boolString(passedCount == static_cast<int>(cases.size())) << "\n";
     out << "}\n";
 
-    return passedCount == static_cast<int>(cases.size()) ? 0 : 1;
+    return finishArtifact(out, options.output) && passedCount == static_cast<int>(cases.size()) ? 0 : 1;
 }
 
 AudioDiff compareAudio(const PresetRenderResult& a, const PresetRenderResult& b)
@@ -2524,7 +2541,7 @@ int writeWetDifferenceContractReport(const std::filesystem::path& reportPath,
     out << "  \"wet_dry_max_abs_diff\": " << wet.wetDryMaxAbsDiff << ",\n";
     out << "  \"wet_dry_rms_diff\": " << wet.wetDryRmsDiff << ",\n";
     out << "  \"passed\": " << boolString(passed) << "\n}\n";
-    return passed ? 0 : 1;
+    return finishArtifact(out, reportPath) && passed ? 0 : 1;
 }
 
 int writeNativePresetLoadingContractReport(const std::filesystem::path& reportPath)
@@ -2553,7 +2570,7 @@ int writeNativePresetLoadingContractReport(const std::filesystem::path& reportPa
     out << "{\n  \"schema_version\": 1,\n  \"suite\": \"native-preset-loading-contract\",\n";
     out << "  \"measured_hz\": " << measured << ",\n  \"expected_hz\": " << expected << ",\n";
     out << "  \"tuning_error_cents\": " << cents << ",\n  \"passed\": " << boolString(passed) << "\n}\n";
-    return passed ? 0 : 1;
+    return finishArtifact(out, reportPath) && passed ? 0 : 1;
 }
 
 int writeNativeGlobalRoutingReport(const std::filesystem::path& reportPath,
@@ -2612,7 +2629,7 @@ int writeNativeGlobalRoutingReport(const std::filesystem::path& reportPath,
     out << "  \"routed_max_abs_diff\": " << changed.maxAbs << ",\n  \"routed_rms_diff\": " << changed.rms << ",\n";
     out << "  \"cleared_max_abs_diff\": " << restored.maxAbs << ",\n  \"cleared_rms_diff\": " << restored.rms << ",\n";
     out << "  \"passed\": " << boolString(passed) << "\n}\n";
-    return passed ? 0 : 1;
+    return finishArtifact(out, reportPath) && passed ? 0 : 1;
 }
 
 int writeOfflineRealtimeCompareReport(const Options& options)
@@ -2651,7 +2668,7 @@ int writeOfflineRealtimeCompareReport(const Options& options)
     out << "  \"max_absolute_tolerance\": " << maxAbsoluteTolerance << ",\n  \"rms_tolerance\": " << rmsTolerance << ",\n";
     out << "  \"both_finite\": " << boolString(bothFinite) << ",\n  \"same_state_equivalent\": " << boolString(equivalent) << ",\n";
     out << "  \"passed\": " << boolString(passed) << "\n}\n";
-    return passed ? 0 : 1;
+    return finishArtifact(out, options.output) && passed ? 0 : 1;
 }
 
 int writeDeterminismReport(const std::filesystem::path& reportPath,
@@ -2706,7 +2723,7 @@ int writeDeterminismReport(const std::filesystem::path& reportPath,
     out << "  \"passed\": " << boolString(passed) << "\n";
     out << "}\n";
 
-    return passed ? 0 : 1;
+    return finishArtifact(out, reportPath) && passed ? 0 : 1;
 }
 
 int writeLfoAblationReport(const std::filesystem::path& reportPath,
@@ -2725,8 +2742,9 @@ int writeLfoAblationReport(const std::filesystem::path& reportPath,
     ensureDirectory(artifactDir);
     const auto perVoiceWav = artifactDir / "pluck-core-01-per-voice-lfo.wav";
     const auto monoWav = artifactDir / "pluck-core-01-mono-lfo.wav";
-    writeWav16(perVoiceWav, perVoice.left, perVoice.right, perVoice.sampleRate);
-    writeWav16(monoWav, mono.left, mono.right, mono.sampleRate);
+    if (!writeWav16(perVoiceWav, perVoice.left, perVoice.right, perVoice.sampleRate)
+        || !writeWav16(monoWav, mono.left, mono.right, mono.sampleRate))
+        return 1;
 
     const auto diff = compareAudio(perVoice, mono);
     const auto lfoSpreadDelta = perVoice.noteLocalLfoSpread - mono.noteLocalLfoSpread;
@@ -2758,10 +2776,10 @@ int writeLfoAblationReport(const std::filesystem::path& reportPath,
     out << "  \"passed\": " << boolString(passed) << "\n";
     out << "}\n";
 
-    return passed ? 0 : 1;
+    return finishArtifact(out, reportPath) && passed ? 0 : 1;
 }
 
-void writeCoreSummary(const std::filesystem::path& path,
+bool writeCoreSummary(const std::filesystem::path& path,
                       const std::filesystem::path& outputDir,
                       const std::vector<SuiteItem>& items)
 {
@@ -2801,6 +2819,7 @@ void writeCoreSummary(const std::filesystem::path& path,
     out << "  ],\n";
     out << "  \"passed\": " << boolString(failedCount == 0) << "\n";
     out << "}\n";
+    return finishArtifact(out, path);
 }
 
 int writeCoreSuite(const Options& options)
@@ -2833,14 +2852,14 @@ int writeCoreSuite(const Options& options)
         std::vector<float> right(4800);
         const auto stats = engine.process(left.data(), right.data(), static_cast<int>(left.size()));
         const auto reportPath = outputDir / "smoke.json";
-        writeSmokeReport(reportPath, stats);
-        addItem("smoke", reportPath, stats.invalidSamples == 0 ? 0 : 1);
+        const auto written = writeSmokeReport(reportPath, stats);
+        addItem("smoke", reportPath, written && stats.invalidSamples == 0 ? 0 : 1);
     }
 
     {
         const auto reportPath = outputDir / "parameters.json";
-        writeParameterReport(reportPath);
-        addItem("parameters", reportPath, synth::validateParameterSpecs().empty() ? 0 : 1);
+        const auto written = writeParameterReport(reportPath);
+        addItem("parameters", reportPath, written && synth::validateParameterSpecs().empty() ? 0 : 1);
     }
 
     {
@@ -2916,10 +2935,10 @@ int writeCoreSuite(const Options& options)
         }
         else
         {
-            writeWav16(wavPath, render.left, render.right, render.sampleRate);
-            writePresetRenderReport(reportPath, render, presetPath, fixturePath, wavPath,
-                                    RenderFxMode::Dry, PresetRenderVariant::Default);
-            addItem("pluck-core-01-dry", reportPath, render.passed ? 0 : 1);
+            const auto written = writeWav16(wavPath, render.left, render.right, render.sampleRate)
+                && writePresetRenderReport(reportPath, render, presetPath, fixturePath, wavPath,
+                                           RenderFxMode::Dry, PresetRenderVariant::Default);
+            addItem("pluck-core-01-dry", reportPath, written && render.passed ? 0 : 1);
         }
     }
 
@@ -2945,13 +2964,13 @@ int writeCoreSuite(const Options& options)
             else
                 checkedRender.passed = false;
 
-            writeWav16(wavPath, render.left, render.right, render.sampleRate);
-            writePresetRenderReport(reportPath, checkedRender, presetPath, fixturePath, wavPath,
-                                    RenderFxMode::Wet, PresetRenderVariant::Default);
+            const auto written = writeWav16(wavPath, render.left, render.right, render.sampleRate)
+                && writePresetRenderReport(reportPath, checkedRender, presetPath, fixturePath, wavPath,
+                                           RenderFxMode::Wet, PresetRenderVariant::Default);
             const auto expectedDelaySamples = synth::tempoSyncedDelaySamples(checkedRender.sampleRate,
                                                                              checkedRender.tempoBpm,
                                                                              synth::DelaySyncDivision::Eighth);
-            const auto wetPassed = dryReference.ok
+            const auto wetPassed = written && dryReference.ok
                 && checkedRender.passed
                 && checkedRender.fxTailSeconds > 0.5f
                 && checkedRender.wetMeaningfulPassed
@@ -2972,14 +2991,17 @@ int writeCoreSuite(const Options& options)
     }
 
     const auto summaryPath = outputDir / "summary.json";
-    writeCoreSummary(summaryPath, outputDir, items);
+    if (!writeCoreSummary(summaryPath, outputDir, items))
+        return 1;
 
     const auto failed = std::count_if(items.begin(), items.end(), [](const auto& item) {
         return !item.passed;
     });
 
+    if (failed != 0)
+        return 1;
     std::cout << "Core suite wrote " << items.size() << " reports to " << outputDir << ".\n";
-    return failed == 0 ? 0 : 1;
+    return 0;
 }
 
 struct PatchRecreationCase
@@ -3057,7 +3079,7 @@ bool arpChordPresetStateMatches(const std::filesystem::path& presetPath)
         && chord.voices[2].pitchSemitones == 12;
 }
 
-void writePatchRecreationSummary(const std::filesystem::path& path,
+bool writePatchRecreationSummary(const std::filesystem::path& path,
                                  const std::filesystem::path& outputDir,
                                  const std::filesystem::path& fixturePath,
                                  const std::vector<PatchRecreationItem>& items)
@@ -3116,6 +3138,7 @@ void writePatchRecreationSummary(const std::filesystem::path& path,
     out << "  ],\n";
     out << "  \"passed\": " << boolString(failedCount == 0) << "\n";
     out << "}\n";
+    return finishArtifact(out, path);
 }
 
 int writePatchRecreationSuite(const Options& options)
@@ -3163,10 +3186,10 @@ int writePatchRecreationSuite(const Options& options)
                 }
             }
 
-            writeWav16(wavPath, render.left, render.right, render.sampleRate);
-            writePresetRenderReport(reportPath, render, presetPath, patchFixture, wavPath,
-                                    patch.fxMode, patch.variant);
-            passed = render.passed
+            passed = writeWav16(wavPath, render.left, render.right, render.sampleRate)
+                && writePresetRenderReport(reportPath, render, presetPath, patchFixture, wavPath,
+                                           patch.fxMode, patch.variant)
+                && render.passed
                 && (!patch.requireWetProof || render.wetMeaningfulPassed)
                 && arpChordStatePassed;
         }
@@ -3176,15 +3199,18 @@ int writePatchRecreationSuite(const Options& options)
     }
 
     const auto summaryPath = outputDir / "summary.json";
-    writePatchRecreationSummary(summaryPath, outputDir, fixturePath, items);
+    if (!writePatchRecreationSummary(summaryPath, outputDir, fixturePath, items))
+        return 1;
 
     const auto failed = std::count_if(items.begin(), items.end(), [](const auto& item) {
         return !item.passed;
     });
 
+    if (failed != 0)
+        return 1;
     std::cout << "Patch recreation suite wrote " << items.size() << " reports to "
               << outputDir << ".\n";
-    return failed == 0 ? 0 : 1;
+    return 0;
 }
 std::filesystem::path benchPresetPath(const std::string& idOrPath)
 {
@@ -3318,6 +3344,9 @@ int runPerfBench(const Options& options)
     out << "  \"passed\": " << boolString(passed) << "\n";
     out << "}\n";
 
+    if (!finishArtifact(out, options.output))
+        return 1;
+
     std::cout << "bench preset=" << options.benchPreset
               << " voices=" << last.activeVoices
               << " block=" << blockSize
@@ -3333,6 +3362,7 @@ int runPerfBench(const Options& options)
 } // namespace
 
 int main(int argc, char* argv[])
+try
 {
     const juce::ScopedJuceInitialiser_GUI juceInitialiser;
     const auto options = parseOptions(argc, argv);
@@ -3358,7 +3388,8 @@ int main(int argc, char* argv[])
 
     if (options.listParameters)
     {
-        writeParameterReport(options.output);
+        if (!writeParameterReport(options.output))
+            return 1;
 
         const auto errors = synth::validateParameterSpecs();
         if (!errors.empty())
@@ -3450,7 +3481,8 @@ int main(int argc, char* argv[])
     std::vector<float> right(4800);
     const auto stats = engine.process(left.data(), right.data(), static_cast<int>(left.size()));
 
-    writeSmokeReport(options.output, stats);
+    if (!writeSmokeReport(options.output, stats))
+        return 1;
 
     if (stats.invalidSamples != 0)
     {
@@ -3460,4 +3492,9 @@ int main(int argc, char* argv[])
 
     std::cout << "Smoke render passed: " << stats.samplesRendered << " samples.\n";
     return 0;
+}
+catch (const std::filesystem::filesystem_error& error)
+{
+    std::cerr << error.what() << "\n";
+    return 1;
 }

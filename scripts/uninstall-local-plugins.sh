@@ -1,9 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+usage() {
+  printf 'usage: scripts/uninstall-local-plugins.sh [--dry-run | --help]\n'
+  printf 'With no arguments, remove local Synthia and legacy Synth AU/VST3 bundles.\n'
+}
+
 dry_run=0
-if [[ "${1:-}" == "--dry-run" ]]; then
-  dry_run=1
+if [[ $# -gt 1 ]]; then
+  usage >&2
+  exit 2
+elif [[ $# -eq 1 ]]; then
+  case "$1" in
+    --dry-run) dry_run=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
 fi
 
 remove_bundle() {

@@ -14,8 +14,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from release_support import (ROOT, MINIMUM_MACOS, BUNDLES, artifact_directory,
-                             check_binary, check_bundles, is_macho, project_version, run, sha256, write_json)
+from release_support import (ROOT, MINIMUM_MACOS, BUNDLES, artifact_directory, cache_values,
+                             check_binary, check_bundles, is_macho, project_version, renderer_executable,
+                             run, sha256, write_json)
 
 
 def arguments() -> argparse.Namespace:
@@ -32,18 +33,6 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--notary-profile", help="Existing notarytool Keychain profile; no raw credentials")
     parser.add_argument("--dry-run", action="store_true", help="Validate options/cache and describe stages without build/sign/upload/install")
     return parser.parse_args()
-
-
-def cache_values(build: Path) -> dict[str, str]:
-    cache = build / "CMakeCache.txt"
-    if not cache.exists():
-        return {}
-    values = {}
-    for line in cache.read_text().splitlines():
-        match = re.match(r"([^#/:][^:]*):[^=]+=(.*)", line)
-        if match:
-            values[match.group(1)] = match.group(2)
-    return values
 
 
 def preflight(args: argparse.Namespace) -> dict[str, str]:
@@ -128,14 +117,6 @@ def notarize(path: Path, args: argparse.Namespace, report: Path) -> dict[str, st
     return status
 
 
-def executable(build: Path, config: str) -> Path:
-    paths = [build / "SynthiaRender", build / config / "SynthiaRender"]
-    for path in paths:
-        if path.is_file() and os.access(path, os.X_OK):
-            return path
-    raise RuntimeError("SynthiaRender executable missing after build")
-
-
 def main() -> None:
     args = arguments()
     cache = preflight(args)
@@ -175,7 +156,7 @@ def main() -> None:
     print("CTest", flush=True)
     subprocess.run(["ctest", "--test-dir", str(args.build_dir), "-C", args.config, "--output-on-failure",
                     "--no-tests=error", "--output-junit", str(reports / "ctest.xml")], cwd=ROOT, check=True)
-    renderer = executable(args.build_dir, args.config)
+    renderer = renderer_executable(args.build_dir, args.config)
     check_binary_report = check_binary(renderer)
     print("standalone core render suite", flush=True)
     subprocess.run([str(renderer), "--suite", "core", "--output-dir", str(reports / "core")], cwd=ROOT, check=True)
