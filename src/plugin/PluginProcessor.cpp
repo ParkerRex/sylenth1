@@ -294,8 +294,8 @@ double SynthAudioProcessor::getTailLengthSeconds() const
 {
     auto snapshot = readParameters(diagnosticTempoBpm.load(std::memory_order_relaxed), false);
     const auto voiceTail = longestVoiceReleaseMs(snapshot) * 0.001f;
-    return std::max(static_cast<double>(voiceTail),
-                    static_cast<double>(synth::fxTailLengthSeconds(snapshot)));
+    // The last sample of a releasing voice can still excite the full effect chain.
+    return static_cast<double>(voiceTail) + static_cast<double>(synth::fxTailLengthSeconds(snapshot));
 }
 
 void SynthAudioProcessor::handleMidiMessage(const juce::MidiMessage& message) noexcept

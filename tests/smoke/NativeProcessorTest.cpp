@@ -306,6 +306,40 @@ bool longPresetNameRoundTrip()
         && parameterMatches(restored, "layer.1.osc.1.octave", 2.0f);
 }
 
+bool hostTailIncludesDelayedRelease()
+{
+    SynthAudioProcessor processor;
+    if (!writeParameter(processor, "layer.1.amp_env.release_ms", 500.0f)
+        || !writeParameter(processor, "fx.delay_enabled", 1.0f)
+        || !writeParameter(processor, "fx.delay_mix", 1.0f)
+        || !writeParameter(processor, "fx.delay_feedback", 0.0f)
+        || !writeParameter(processor, "fx.delay_time_left_ms", 500.0f)
+        || !writeParameter(processor, "fx.delay_time_right_ms", 500.0f)
+        || !writeParameter(processor, "global.sync", 0.0f))
+        return false;
+    processor.prepareToPlay(48000.0, 480);
+    juce::AudioBuffer<float> buffer(2, 480);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+    for (int block = 0; block < 10; ++block)
+        processor.processBlock(buffer, midi);
+    midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+    auto latePeak = 0.0f;
+    for (int block = 0; block < 80; ++block)
+    {
+        processor.processBlock(buffer, midi);
+        if (block >= 60)
+            latePeak = std::max(latePeak, buffer.getMagnitude(0, 480));
+    }
+    const auto tail = processor.getTailLengthSeconds();
+    if (!std::isfinite(tail) || tail < 0.999 || !std::isfinite(latePeak) || latePeak <= 1.0e-5f)
+    {
+        std::cerr << "Delayed release peak after 600 ms: " << latePeak << ", host tail: " << tail << " s.\n";
+        return false;
+    }
+    return true;
+}
+
 bool editorClosePreservesHostAudio()
 {
     SynthAudioProcessor processor;
@@ -558,6 +592,7 @@ int main()
         }
     };
     check(longPresetNameRoundTrip(), "longPresetNameRoundTrip()");
+    check(hostTailIncludesDelayedRelease(), "hostTailIncludesDelayedRelease()");
     if (!passed)
         return 1;
     if (!programPersistence())
