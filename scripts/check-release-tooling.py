@@ -107,6 +107,44 @@ def main() -> None:
                                      team_id=None, notary_profile=None)
         expect_failure("missing distribution credentials", lambda: builder.preflight(options))
         options.signing_mode = "developer"
+        juce_checkout = directory / "juce"
+        header = juce_checkout / "modules/juce_core/system/juce_StandardHeader.h"
+        header.parent.mkdir(parents=True)
+        options.juce_path = juce_checkout
+        header.write_text("#define JUCE_MAJOR_VERSION 8\n#define JUCE_MINOR_VERSION 0\n#define JUCE_BUILDNUMBER 13\n")
+        expect_failure("outdated JUCE checkout", lambda: builder.preflight(options))
+        header.write_text("#define JUCE_MAJOR_VERSION 8\n#define JUCE_MINOR_VERSION 0\n#define JUCE_BUILDNUMBER 18\n")
+        builder.preflight(options)
+        print("PASS: JUCE 8.0.18 version macros accepted for the pinned security tag")
+        options.juce_path = None
+        (directory / "CMakeCache.txt").write_text("FETCHCONTENT_SOURCE_DIR_JUCE:PATH=/old/checkout\n")
+        expect_failure("cached FetchContent JUCE source override", lambda: builder.preflight(options))
+        disconnected_build = directory / "disconnected-cmake"
+        stale_source = disconnected_build / "_deps/juce-src"
+        stale_source.mkdir(parents=True)
+        (stale_source / "CMakeLists.txt").write_text("message(FATAL_ERROR \"stale JUCE source was evaluated\")\n")
+        (disconnected_build / "CMakeCache.txt").write_text("FETCHCONTENT_FULLY_DISCONNECTED:BOOL=ON\n")
+        options.build_dir = disconnected_build
+        expect_failure("fully disconnected stale populated JUCE cache", lambda: builder.preflight(options))
+        options.build_dir = directory
+        try:
+            run("cmake", "-S", ROOT, "-B", disconnected_build, "-DFETCHCONTENT_FULLY_DISCONNECTED=ON")
+        except RuntimeError as error:
+            if "FETCHCONTENT_FULLY_DISCONNECTED can retain stale JUCE sources" not in str(error):
+                raise
+            print("PASS: fully disconnected populated cache rejected before evaluation")
+        else:
+            raise RuntimeError("accepted fully disconnected populated cache")
+        # Configure must stop before even attempting to fetch the retired dependency.
+        stale_build = directory / "stale-cmake"
+        try:
+            run("cmake", "-S", ROOT, "-B", stale_build, "-DSYNTHIA_JUCE_GIT_TAG=8.0.13")
+        except RuntimeError as error:
+            if "Cached JUCE 8.0.13 is retired" not in str(error):
+                raise
+            print("PASS: retired CMake pin rejected with reset instructions")
+        else:
+            raise RuntimeError("accepted retired CMake pin")
         (directory / "CMakeCache.txt").write_text("CMAKE_HOME_DIRECTORY:INTERNAL=/unrelated/checkout\n")
         expect_failure("foreign-checkout CMake cache", lambda: builder.preflight(options))
     print("Release tooling fixtures passed; no installed plugin or credential was accessed.")

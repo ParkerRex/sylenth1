@@ -23,7 +23,7 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--config", choices=("Release", "RelWithDebInfo"), default="RelWithDebInfo")
     parser.add_argument("--build-dir", type=Path, default=Path("build-release-current"))
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
-    parser.add_argument("--juce-path", type=Path, help="Optional local pinned JUCE 8.0.13 checkout")
+    parser.add_argument("--juce-path", type=Path, help="Optional local pinned JUCE 8.0.18-security checkout")
     parser.add_argument("--install-local", action="store_true", help="Install developer AU/VST3 after all gates pass")
     parser.add_argument("--package", action="store_true", help="Create developer ZIPs or a distribution DMG")
     parser.add_argument("--signing-mode", choices=("developer", "distribution"), default="developer")
@@ -57,11 +57,16 @@ def preflight(args: argparse.Namespace) -> dict[str, str]:
         header = args.juce_path / "modules/juce_core/system/juce_StandardHeader.h"
         if not header.is_file() or not re.search(r"#define JUCE_MAJOR_VERSION\s+8\b", header.read_text()):
             raise RuntimeError("--juce-path must point at a JUCE 8 checkout")
-        for name, value in (("MINOR", 0), ("BUILDNUMBER", 13)):
+        for name, value in (("MINOR", 0), ("BUILDNUMBER", 18)):
             if not re.search(rf"#define JUCE_{name}_VERSION\s+{value}\b" if name == "MINOR" else
                              rf"#define JUCE_{name}\s+{value}\b", header.read_text()):
-                raise RuntimeError("release tooling requires pinned JUCE 8.0.13")
+                raise RuntimeError("release tooling requires pinned JUCE 8.0.18-security")
     cache = cache_values(args.build_dir)
+    if cache.get("FETCHCONTENT_SOURCE_DIR_JUCE"):
+        raise RuntimeError("release build cannot reuse FETCHCONTENT_SOURCE_DIR_JUCE; choose a fresh --build-dir or clear the override and use --juce-path")
+    disconnected = cache.get("FETCHCONTENT_FULLY_DISCONNECTED", "").upper()
+    if disconnected not in ("", "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND") and not disconnected.endswith("-NOTFOUND"):
+        raise RuntimeError("release build cannot reuse FETCHCONTENT_FULLY_DISCONNECTED; clear it or choose a fresh --build-dir")
     cached_source = cache.get("CMAKE_HOME_DIRECTORY")
     if cached_source and Path(cached_source).resolve() != ROOT:
         raise RuntimeError("CMake cache belongs to another checkout; choose a fresh --build-dir")
@@ -148,7 +153,7 @@ def main() -> None:
         return
     configure = ["cmake", "-S", ROOT, "-B", args.build_dir, "-DSYNTHIA_ENABLE_TESTS=ON",
                  "-DSYNTHIA_ENABLE_COPY_AFTER_BUILD=OFF", "-DSYNTHIA_ENABLE_ASAN=OFF", "-DSYNTHIA_ENABLE_UBSAN=OFF",
-                 "-DSYNTHIA_JUCE_GIT_TAG=8.0.13", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+                 "-DSYNTHIA_JUCE_GIT_TAG=8.0.18-security", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
                  f"-DCMAKE_BUILD_TYPE={args.config}", "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64",
                  f"-DCMAKE_OSX_DEPLOYMENT_TARGET={MINIMUM_MACOS}"]
     juce_path = args.juce_path or (Path(cache["SYNTHIA_JUCE_PATH"]) if cache.get("SYNTHIA_JUCE_PATH") else None)
@@ -246,7 +251,7 @@ def main() -> None:
                         "minimum_macos": MINIMUM_MACOS, "required_architectures": ["arm64", "x86_64"],
                         "signing_mode": args.signing_mode, "notarized": bool(submissions),
                         "reference_fidelity": "not_verified", "distribution_qualification": "not_qualified",
-                        "notary_submissions": submissions, "juce_version": "8.0.13",
+                        "notary_submissions": submissions, "juce_version": "8.0.18", "juce_configured_tag": "8.0.18-security",
                         "build_macos": platform.mac_ver()[0], "xcode": run("xcodebuild", "-version").strip(),
                         "bundles": bundle_report, "validation": {"ctest": "passed", "core": "passed",
                         "realtime_type_safety": "passed", "render_binary": check_binary_report,

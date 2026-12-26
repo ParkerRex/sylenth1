@@ -5,7 +5,7 @@ The local release process produces reviewable engineering candidates. Public rel
 ## Owner decisions
 
 - Choose Synthia's owned-code license. The repository has no top-level license grant; tooling must not choose terms for the owner.
-- Resolve JUCE 8 commercial licensing or AGPLv3 compliance for the intended distribution. The dependency's [pinned license](https://github.com/juce-framework/JUCE/blob/8.0.13/LICENSE.md) is separate from the owned-code decision. Obtain qualified review for the intended release terms.
+- Resolve JUCE 8 commercial licensing or AGPLv3 compliance for the intended distribution. The dependency's [pinned license](https://github.com/juce-framework/JUCE/blob/8.0.18-security/LICENSE.md) is separate from the owned-code decision. Obtain qualified review for the intended release terms.
 - Approve an original-content audit of factory presets, marks, screenshots, manual extracts, audio references, and UI assets. Research files must not become release resources without the relevant rights. The release script packages bundles and original factory files, not the repository's research folders.
 - Confirm version/tag policy, stable AU manufacturer `PkRx`, subtype `SynA`, bundle ID `com.parkerx.synthia`, and any migration promises. No public release exists to infer a policy from.
 - Authorize use of a Developer ID Application signing identity and an existing Keychain notary profile. Certificate availability and notary-profile availability are distinct. Tooling does not obtain credentials or private material.

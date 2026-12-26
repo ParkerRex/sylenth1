@@ -59,6 +59,6 @@ The interface is drawn from owned code and uses Synthia identity. Reference mask
 
 ## Build and evidence
 
-CMake pins JUCE 8.0.13, targets both `arm64` and `x86_64`, and specifies a macOS 11.0 deployment floor. `BUILD_RELEASE.md` defines developer versus distribution artifacts and their strict validation requirements.
+CMake pins JUCE 8.0.18-security, targets both `arm64` and `x86_64`, and specifies a macOS 11.0 deployment floor. `BUILD_RELEASE.md` defines developer versus distribution artifacts and their strict validation requirements.
 
 `CLASSIC_PARITY.md` separates implementation, behavioral tests, original-reference comparison, current host execution, and distribution proof. `VALIDATION.md` lists the actual checks. Build success and universal slice inspection do not establish Intel runtime or original-sound equivalence.

@@ -70,7 +70,7 @@ ctest --test-dir build -C Debug --output-on-failure
 ./build/SynthiaRender --suite core --output-dir build/reports/core
 ```
 
-CMake fetches pinned JUCE 8.0.13 by default. Use `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE` for an existing checkout. See [docs/VALIDATION.md](docs/VALIDATION.md) for focused test selection. A current factory render example is:
+CMake fetches pinned JUCE 8.0.18-security by default. Use `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE` for an existing checkout. See [docs/VALIDATION.md](docs/VALIDATION.md) for focused test selection. A current factory render example is:
 
 ```sh
 ./build/SynthiaRender \
