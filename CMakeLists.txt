@@ -26,6 +26,15 @@ option(SYNTHIA_ENABLE_UBSAN "Build with UndefinedBehaviorSanitizer enabled" OFF)
 set(SYNTHIA_JUCE_GIT_TAG "8.0.18-security" CACHE STRING "JUCE git tag used when SYNTHIA_JUCE_PATH is not set")
 set(SYNTHIA_JUCE_PATH "" CACHE PATH "Optional local JUCE checkout")
 
+# CMake retains the old pin in existing build directories after a source update.
+# Fail closed rather than silently compiling the pre-security dependency.
+if(NOT SYNTHIA_JUCE_PATH AND SYNTHIA_JUCE_GIT_TAG STREQUAL "8.0.13")
+    message(FATAL_ERROR "Cached JUCE 8.0.13 is retired; reconfigure with -U SYNTHIA_JUCE_GIT_TAG to restore the current default (8.0.18-security), or set SYNTHIA_JUCE_PATH explicitly for local development.")
+endif()
+if(NOT SYNTHIA_JUCE_PATH AND FETCHCONTENT_SOURCE_DIR_JUCE)
+    message(FATAL_ERROR "FETCHCONTENT_SOURCE_DIR_JUCE bypasses the pinned JUCE fetch; clear it with -U FETCHCONTENT_SOURCE_DIR_JUCE, or use SYNTHIA_JUCE_PATH for an explicit local development checkout.")
+endif()
+
 if(SYNTHIA_ENABLE_ASAN)
     add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address)
@@ -37,8 +46,10 @@ if(SYNTHIA_ENABLE_UBSAN)
 endif()
 
 if(SYNTHIA_JUCE_PATH)
+    message(STATUS "Synthia JUCE source: explicit local checkout ${SYNTHIA_JUCE_PATH}")
     add_subdirectory("${SYNTHIA_JUCE_PATH}" juce)
 else()
+    message(STATUS "Synthia JUCE source: fetched tag ${SYNTHIA_JUCE_GIT_TAG}")
     include(FetchContent)
     FetchContent_Declare(
         JUCE

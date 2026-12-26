@@ -62,6 +62,8 @@ def preflight(args: argparse.Namespace) -> dict[str, str]:
                              rf"#define JUCE_{name}\s+{value}\b", header.read_text()):
                 raise RuntimeError("release tooling requires pinned JUCE 8.0.18-security")
     cache = cache_values(args.build_dir)
+    if cache.get("FETCHCONTENT_SOURCE_DIR_JUCE"):
+        raise RuntimeError("release build cannot reuse FETCHCONTENT_SOURCE_DIR_JUCE; choose a fresh --build-dir or clear the override and use --juce-path")
     cached_source = cache.get("CMAKE_HOME_DIRECTORY")
     if cached_source and Path(cached_source).resolve() != ROOT:
         raise RuntimeError("CMake cache belongs to another checkout; choose a fresh --build-dir")

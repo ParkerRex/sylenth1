@@ -117,6 +117,18 @@ def main() -> None:
         builder.preflight(options)
         print("PASS: JUCE 8.0.18 version macros accepted for the pinned security tag")
         options.juce_path = None
+        (directory / "CMakeCache.txt").write_text("FETCHCONTENT_SOURCE_DIR_JUCE:PATH=/old/checkout\n")
+        expect_failure("cached FetchContent JUCE source override", lambda: builder.preflight(options))
+        # Configure must stop before even attempting to fetch the retired dependency.
+        stale_build = directory / "stale-cmake"
+        try:
+            run("cmake", "-S", ROOT, "-B", stale_build, "-DSYNTHIA_JUCE_GIT_TAG=8.0.13")
+        except RuntimeError as error:
+            if "Cached JUCE 8.0.13 is retired" not in str(error):
+                raise
+            print("PASS: retired CMake pin rejected with reset instructions")
+        else:
+            raise RuntimeError("accepted retired CMake pin")
         (directory / "CMakeCache.txt").write_text("CMAKE_HOME_DIRECTORY:INTERNAL=/unrelated/checkout\n")
         expect_failure("foreign-checkout CMake cache", lambda: builder.preflight(options))
     print("Release tooling fixtures passed; no installed plugin or credential was accessed.")
