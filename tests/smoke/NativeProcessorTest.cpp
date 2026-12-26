@@ -376,11 +376,22 @@ bool overlappingKeyboardNotes(bool hostFirst, bool overflow)
     return send(!hostFirst, true) && process(4) > 0 && send(!hostFirst, false) && process(128) == 0;
 }
 
-bool sharedNoteAfterSteal(bool hostFirst)
+enum class ChordFixture { off, unison, overlapping };
+
+bool sharedNoteAfterSteal(bool hostFirst, ChordFixture chord)
 {
     SynthAudioProcessor processor;
+    const auto overlapping = chord == ChordFixture::overlapping;
+    const auto voiceCount = overlapping ? 2 : 1;
+    const auto stealingKey = overlapping ? 67 : 62;
     if (!writeParameter(processor, "voice.mode", 2.0f)
-        || !writeParameter(processor, "voice.polyphony", 1.0f))
+        || !writeParameter(processor, "voice.polyphony", static_cast<float>(voiceCount))
+        || !writeParameter(processor, "chord.enabled", chord == ChordFixture::off ? 0.0f : 1.0f))
+        return false;
+    if (overlapping && (!writeParameter(processor, "chord.voice_count", 2.0f)
+                        || !writeParameter(processor, "chord.voice.1.pitch_semitones", 5.0f)
+                        || !writeParameter(processor, "chord.voice.2.enabled", 1.0f)
+                        || !writeParameter(processor, "chord.voice.2.pitch_semitones", 12.0f)))
         return false;
     processor.prepareToPlay(48000.0, 256);
     juce::AudioBuffer<float> buffer(2, 256);
@@ -395,17 +406,18 @@ bool sharedNoteAfterSteal(bool hostFirst)
         return processor.getDiagnosticsSnapshot().activeVoices;
     };
 
-    // A held C4 loses the only voice to D4. The second owner must sound C4 again.
-    if (!send(hostFirst, 60, true) || voices(4) != 1
-        || !send(!hostFirst, 62, true) || voices(4) != 1
-        || !send(!hostFirst, 62, false) || voices(128) != 0)
+    // D4 steals the only voice. With the transposed chord, C4 plays F4/C5 and
+    // G4 plays C5/G5, stealing F4 while the common C5 remains owned by C4.
+    if (!send(hostFirst, 60, true) || voices(4) != voiceCount
+        || !send(!hostFirst, stealingKey, true) || voices(4) != voiceCount
+        || !send(!hostFirst, stealingKey, false) || voices(128) != voiceCount - 1)
         return false;
-    if (!send(!hostFirst, 60, true) || voices(4) != 1 || buffer.getMagnitude(0, 256) < 1.0e-5f)
+    if (!send(!hostFirst, 60, true) || voices(4) != voiceCount || buffer.getMagnitude(0, 256) < 1.0e-5f)
     {
         std::cerr << "Second owner failed to sound the stolen C4.\n";
         return false;
     }
-    return send(hostFirst, 60, false) && voices(128) == 1 && send(!hostFirst, 60, false) && voices(128) == 0;
+    return send(hostFirst, 60, false) && voices(128) == voiceCount && send(!hostFirst, 60, false) && voices(128) == 0;
 }
 
 bool recoverKeyboardArpLatch(bool overflow)
@@ -798,8 +810,12 @@ int main()
             passed = false;
         }
     };
-    check(sharedNoteAfterSteal(false), "host reclaims stolen keyboard pitch");
-    check(sharedNoteAfterSteal(true), "keyboard reclaims stolen host pitch");
+    check(sharedNoteAfterSteal(false, ChordFixture::off), "host reclaims stolen keyboard pitch");
+    check(sharedNoteAfterSteal(true, ChordFixture::off), "keyboard reclaims stolen host pitch");
+    check(sharedNoteAfterSteal(false, ChordFixture::unison), "host reclaims stolen keyboard unison chord");
+    check(sharedNoteAfterSteal(true, ChordFixture::unison), "keyboard reclaims stolen host unison chord");
+    check(sharedNoteAfterSteal(false, ChordFixture::overlapping), "host recovers missing chord output");
+    check(sharedNoteAfterSteal(true, ChordFixture::overlapping), "keyboard recovers missing chord output");
     check(recoverKeyboardArpLatch(false), "keyboard all-sound-off preserves host arp pitches");
     check(recoverKeyboardArpLatch(true), "keyboard overflow preserves host arp pitches");
     check(longPresetNameRoundTrip(), "round-trip long preset display name through host state");

@@ -139,11 +139,37 @@ void SynthEngine::panic() noexcept
     fx.reset();
 }
 
-bool SynthEngine::needsVoiceAfterSteal(int midiNote) const noexcept
+void SynthEngine::recoverSharedNote(int midiNote, float velocity) noexcept
 {
-    // Only direct polyphonic inputs map one pitch to an independently stealable voice.
-    return parameters.voiceMode == VoiceMode::Poly && !parameters.arp.enabled
-        && !parameters.chord.enabled && !hasActiveVoiceForNote(midiNote);
+    if (parameters.voiceMode != VoiceMode::Poly || parameters.arp.enabled
+        || midiNote < 0 || midiNote >= static_cast<int>(directChordInputs.size()))
+        return;
+
+    if (!parameters.chord.enabled)
+    {
+        if (!hasActiveVoiceForNote(midiNote))
+            noteOn(midiNote, velocity);
+        return;
+    }
+
+    // Both owners share one tracked input. Restore only its stolen outputs, without
+    // releasing common pitches, adding references or retriggering surviving voices.
+    const auto& input = directChordInputs[static_cast<std::size_t>(midiNote)];
+    std::array<DirectChordOutputNote, chordVoiceCount> missing {};
+    int missingCount = 0;
+    for (int i = 0; i < input.noteCount; ++i)
+    {
+        const auto& output = input.outputNotes[static_cast<std::size_t>(i)];
+        if (!hasActiveVoiceForNote(output.note))
+            missing[static_cast<std::size_t>(missingCount++)] = output;
+    }
+    const auto sounding = input.noteCount - missingCount;
+    const auto restoreCount = std::min(missingCount, parameters.polyphony - sounding);
+    for (int i = 0; i < restoreCount; ++i)
+    {
+        const auto& output = missing[static_cast<std::size_t>(i)];
+        voices.noteOn(output.note, output.velocity, parameters);
+    }
 }
 
 bool SynthEngine::setParameters(const SynthParameters& newParameters) noexcept
@@ -524,7 +550,7 @@ void SynthEngine::triggerDirectNoteOn(int midiNote, float velocity) noexcept
     for (int noteIndex = 0; noteIndex < noteCount; ++noteIndex)
     {
         const auto& outputNote = outputNotes[static_cast<std::size_t>(noteIndex)];
-        inputState.outputNotes[static_cast<std::size_t>(noteIndex)] = outputNote.note;
+        inputState.outputNotes[static_cast<std::size_t>(noteIndex)] = outputNote;
 
         auto& refCount = directChordOutputRefCounts[static_cast<std::size_t>(outputNote.note)];
         if (refCount <= 0 || !hasActiveVoiceForNote(outputNote.note))
@@ -636,7 +662,7 @@ bool SynthEngine::releaseTrackedDirectChordInput(int midiNote) noexcept
 
     for (int noteIndex = 0; noteIndex < inputState.noteCount; ++noteIndex)
     {
-        const auto outputNote = inputState.outputNotes[static_cast<std::size_t>(noteIndex)];
+        const auto outputNote = inputState.outputNotes[static_cast<std::size_t>(noteIndex)].note;
         if (outputNote < 0 || outputNote >= static_cast<int>(directChordOutputRefCounts.size()))
             continue;
 

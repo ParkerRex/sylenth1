@@ -332,9 +332,10 @@ void SynthAudioProcessor::handleMidiMessage(const juce::MidiMessage& message, Mi
         const auto other = source == MidiSource::host ? owners.keyboard : owners.host;
         if (message.isNoteOn())
         {
-            // A held key can outlive its voice. Share only when the pitch is still sounding.
-            if (state == NoteState::held || other != NoteState::held || engine.needsVoiceAfterSteal(note))
+            if (state == NoteState::held || other != NoteState::held)
                 engine.noteOn(note, message.getFloatVelocity());
+            else
+                engine.recoverSharedNote(note, message.getFloatVelocity());
             state = NoteState::held;
         }
         else if (state == NoteState::held)
