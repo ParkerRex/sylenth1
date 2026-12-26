@@ -18,6 +18,24 @@ git switch -c codex/describe-your-change upstream/master
 
 The upstream default branch is currently `master`. `origin` is your fork and `upstream` is Parker's repository. Use a precise branch name such as `codex/fix-program-reset`. Preserve any existing uncommitted work before switching branches or rebasing.
 
+## Before editing
+
+Check [open issues](https://github.com/ParkerRex/sylenth1/issues) and [pull requests](https://github.com/ParkerRex/sylenth1/pulls) for overlapping work. Agree on the problem and scope before a large change. Fix the smallest thing that actually solves the problem; do not mix platform ports, DSP changes, formatting sweeps, or dependency upgrades.
+
+Humans and agents follow the same expectations: understand the final diff, use the existing architecture, verify behavior, and own any mistakes. No particular AI model or harness is required. If you use a coding agent, the public [T3 Stack file-pr skill](https://github.com/t3dotgg/tstack/blob/main/skills/file-pr/SKILL.md) is a useful reference for preparing a reviewable change; [sol-loop](https://github.com/t3dotgg/tstack/blob/main/skills/sol-loop/SKILL.md) is useful for evidence-led review. These are optional references, not dependencies or executable setup steps. Our approach to craft and ownership is also inspired by [Tobi Lütke's discussion of AI and responsibility](https://fs.blog/knowledge-project-podcast/tobi-lutke-3/). The requirements in this repository take precedence.
+
+## Platform contributions
+
+macOS remains the current target (AU, VST3, Standalone). Linux and Windows ports are welcome; these are proposed targets, not supported releases. Prefer shared C++20/JUCE code and narrowly scoped platform-specific build or resource handling. Keep the existing parameter IDs, preset/state schema, realtime rules, and macOS formats intact. Avoid introducing a separate DSP engine or copying proprietary material for a port.
+
+For a portability PR, provide:
+- OS/distribution version, CPU architecture, compiler, CMake and JUCE version; exact configure/build commands, including system dependency installation when relevant.
+- Which formats built, which host and version actually scanned/loaded the binary, and whether editor open/close, note playback, bundled preset loading and save/reopen worked.
+- Any platform-specific changes to bundle/resource lookup, and evidence that installed builds find the intended owned resources. Check from a different working directory.
+- Tests run, gaps (including macOS regression proof if you cannot run it), and a small reproduction if the baseline failed.
+
+Keep changes reviewable as source, not opaque binaries or build directories. A successful build on one distro or architecture is not a promise of support on every system. Maintainers decide which platform checks are required for merging and release.
+
 ## Build and verify your change
 
 Native development uses macOS, Xcode Command Line Tools, CMake 3.24 or newer, a C++20 compiler, and Python 3. CMake fetches pinned JUCE 8.0.13; pass `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE` to use a local checkout.
@@ -91,4 +109,4 @@ Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md). Keep the description sh
 - **Performance:** when relevant, include measured before/after results, workload/build/host conditions, and tradeoffs. Do not label estimates as measurements.
 - **Disclosure:** end with a brief accurate account of AI model and harness assistance. If none was used, say so. Do not include private maintainer research or profiles.
 
-Respond to review findings by checking the source and reproducing the issue where possible. Fix real problems; explain why a finding is false when evidence supports that conclusion. Maintainers decide when a PR is ready to merge. Agents must not merge without permission.
+Respond to review findings by checking the source and reproducing the issue where possible. Fix real problems; explain why a finding is false when evidence supports that conclusion. Maintainers decide when a PR is ready to merge. Agents must not merge without permission. Keep review comments actionable and tied to a concrete bug, regression, or missing proof; avoid speculative nits. If the reviewer cannot verify a claim, say why rather than inventing a result. The contributor owns the submitted change regardless of how it was produced.
