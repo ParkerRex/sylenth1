@@ -139,16 +139,54 @@ void SynthEngine::panic() noexcept
     fx.reset();
 }
 
+VoiceAllocator::KeyPriority SynthEngine::keyPriority(int midiNote) const noexcept
+{
+    if (parameters.voiceMode == VoiceMode::Poly || parameters.arp.enabled
+        || midiNote < 0 || midiNote >= static_cast<int>(directChordInputs.size()))
+        return {};
+
+    const auto& chord = directChordInputs[static_cast<std::size_t>(midiNote)];
+    if (parameters.chord.enabled)
+    {
+        if (chord.noteCount == 0)
+            return {};
+        midiNote = chord.outputNotes[static_cast<std::size_t>(chord.noteCount - 1)].note;
+    }
+    return voices.keyPriority(midiNote);
+}
+
+void SynthEngine::restoreKeyPriority(int midiNote, VoiceAllocator::KeyPriority released, VoiceAllocator::KeyPriority remaining) noexcept
+{
+    // A later chord may have claimed the same output through another input.
+    const auto current = keyPriority(midiNote);
+    if (current.order == released.order && current.note == released.note && current.note == remaining.note)
+        voices.restoreKeyPriority(remaining, parameters);
+}
+
 void SynthEngine::recoverSharedNote(int midiNote, float velocity) noexcept
 {
-    if (parameters.voiceMode != VoiceMode::Poly || parameters.arp.enabled
-        || midiNote < 0 || midiNote >= static_cast<int>(directChordInputs.size()))
+    if (parameters.arp.enabled || midiNote < 0 || midiNote >= static_cast<int>(directChordInputs.size()))
         return;
 
     if (!parameters.chord.enabled)
     {
         if (!hasActiveVoiceForNote(midiNote))
             noteOn(midiNote, velocity);
+        return;
+    }
+
+    if (parameters.voiceMode != VoiceMode::Poly)
+    {
+        // A single-pitch chord follows the last output without changing its reference count.
+        const auto key = keyPriority(midiNote);
+        if (key.note >= 0 && !hasActiveVoiceForNote(key.note))
+        {
+            auto& input = directChordInputs[static_cast<std::size_t>(midiNote)];
+            if (key.order != input.sharedOrder)
+                input.priorPriority = key;
+            voices.noteOn(key.note, input.outputNotes[static_cast<std::size_t>(input.noteCount - 1)].velocity, parameters);
+            input.sharedOrder = voices.keyPriority(key.note).order;
+        }
         return;
     }
 
@@ -674,6 +712,13 @@ bool SynthEngine::releaseTrackedDirectChordInput(int midiNote) noexcept
         if (refCount == 0)
             voices.noteOff(outputNote, parameters);
     }
+
+    // Another chord may still reference the promoted pitch after both owners
+    // leave. Undo only our promotion, never a newer press from another input.
+    const auto key = inputState.priorPriority;
+    if (inputState.sharedOrder != 0 && parameters.voiceMode != VoiceMode::Poly
+        && voices.keyPriority(key.note).order == inputState.sharedOrder)
+        voices.restoreKeyPriority(key, parameters);
 
     inputState = {};
     return true;

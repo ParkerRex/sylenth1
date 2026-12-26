@@ -170,6 +170,8 @@ private:
     {
         NoteState host = NoteState::up;
         NoteState keyboard = NoteState::up;
+        synth::VoiceAllocator::KeyPriority hostPriority;
+        synth::VoiceAllocator::KeyPriority keyboardPriority;
     };
     std::array<NoteOwners, 128> noteOwners {};
     void releaseKeyboardNotes() noexcept;

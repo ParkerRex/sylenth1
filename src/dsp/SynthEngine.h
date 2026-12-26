@@ -37,6 +37,8 @@ public:
     bool setParameters(const SynthParameters& newParameters) noexcept;
     bool arpHoldActive() const noexcept { return parameters.arp.enabled && parameters.arp.hold; }
     void recoverSharedNote(int midiNote, float velocity) noexcept;
+    VoiceAllocator::KeyPriority keyPriority(int midiNote) const noexcept;
+    void restoreKeyPriority(int midiNote, VoiceAllocator::KeyPriority released, VoiceAllocator::KeyPriority remaining) noexcept;
 
     RenderStats process(float* left, float* right, int numSamples) noexcept;
     void advanceIdleModulators(int numSamples) noexcept;
@@ -62,6 +64,8 @@ private:
         bool active = false;
         int noteCount = 0;
         std::array<DirectChordOutputNote, chordVoiceCount> outputNotes {};
+        VoiceAllocator::KeyPriority priorPriority;
+        std::uint64_t sharedOrder = 0;
     };
 
     void triggerDirectNoteOn(int midiNote, float velocity) noexcept;

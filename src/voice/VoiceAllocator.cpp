@@ -183,6 +183,29 @@ void VoiceAllocator::noteOff(int midiNote, const SynthParameters& parameters) no
     }
 }
 
+VoiceAllocator::KeyPriority VoiceAllocator::keyPriority(int note) const noexcept
+{
+    if (note < 0 || note >= static_cast<int>(heldNotes.size()))
+        return {};
+    const auto index = static_cast<std::size_t>(note);
+    return heldNotes[index] ? KeyPriority { heldOrder[index], heldVelocities[index], note } : KeyPriority {};
+}
+
+void VoiceAllocator::restoreKeyPriority(KeyPriority key, const SynthParameters& parameters) noexcept
+{
+    if (key.order == 0 || keyPriority(key.note).order <= key.order)
+        return;
+
+    // The older owner is still down. Restore its original place in the stack
+    // before choosing a fallback, even when a third note currently sounds.
+    const auto index = static_cast<std::size_t>(key.note);
+    heldOrder[index] = key.order;
+    heldVelocities[index] = key.velocity;
+    const auto resume = mostRecentResumeNote(sustainPedalDown);
+    if (resume >= 0 && resume != key.note)
+        retargetActiveNote(key.note, resume, heldVelocities[static_cast<std::size_t>(resume)], parameters);
+}
+
 void VoiceAllocator::setSustainPedal(bool down) noexcept
 {
     if (sustainPedalDown == down)

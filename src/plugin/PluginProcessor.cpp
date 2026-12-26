@@ -330,12 +330,14 @@ void SynthAudioProcessor::handleMidiMessage(const juce::MidiMessage& message, Mi
         auto& owners = noteOwners[static_cast<std::size_t>(note)];
         auto& state = source == MidiSource::host ? owners.host : owners.keyboard;
         const auto other = source == MidiSource::host ? owners.keyboard : owners.host;
+        auto& priority = source == MidiSource::host ? owners.hostPriority : owners.keyboardPriority;
         if (message.isNoteOn())
         {
             if (state == NoteState::held || other != NoteState::held)
                 engine.noteOn(note, message.getFloatVelocity());
             else
                 engine.recoverSharedNote(note, message.getFloatVelocity());
+            priority = engine.keyPriority(note);
             state = NoteState::held;
         }
         else if (state == NoteState::held)
@@ -343,6 +345,9 @@ void SynthAudioProcessor::handleMidiMessage(const juce::MidiMessage& message, Mi
             state = engine.arpHoldActive() ? NoteState::latched : NoteState::up;
             if (other != NoteState::held)
                 engine.noteOff(note);
+            else
+                engine.restoreKeyPriority(note, priority,
+                                          source == MidiSource::host ? owners.keyboardPriority : owners.hostPriority);
         }
     }
     else if (message.isAllSoundOff() || message.isAllNotesOff())
@@ -2178,6 +2183,8 @@ void SynthAudioProcessor::releaseKeyboardNotes() noexcept
         auto& owners = noteOwners[note];
         if (owners.keyboard != NoteState::up && owners.host != NoteState::held)
             engine.noteOff(static_cast<int>(note), owners.host == NoteState::latched);
+        else if (owners.keyboard == NoteState::held)
+            engine.restoreKeyPriority(static_cast<int>(note), owners.keyboardPriority, owners.hostPriority);
         owners.keyboard = NoteState::up;
     }
 }

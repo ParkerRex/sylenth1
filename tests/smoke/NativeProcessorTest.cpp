@@ -376,6 +376,71 @@ bool overlappingKeyboardNotes(bool hostFirst, bool overflow)
     return send(!hostFirst, true) && process(4) > 0 && send(!hostFirst, false) && process(128) == 0;
 }
 
+bool sharedMonoPriority(int mode, bool hostFirst, bool chord = false)
+{
+    SynthAudioProcessor processor;
+    if (!writeParameter(processor, "voice.mode", static_cast<float>(mode))
+        || !writeParameter(processor, "layer.1.osc.1.waveform", 3.0f) // Sine
+        || !writeParameter(processor, "layer.1.amp_env.release_ms", 1.0f)
+        || !writeParameter(processor, "layer.2.amp_env.release_ms", 1.0f))
+        return false;
+    // The last output plays the input pitch. D4's first output also owns C4.
+    if (chord && (!writeParameter(processor, "chord.enabled", 1.0f)
+                  || !writeParameter(processor, "chord.voice_count", 2.0f)
+                  || !writeParameter(processor, "chord.voice.1.pitch_semitones", -2.0f)
+                  || !writeParameter(processor, "chord.voice.2.enabled", 1.0f)
+                  || !writeParameter(processor, "chord.voice.2.pitch_semitones", 0.0f)))
+        return false;
+    processor.prepareToPlay(48000.0, 480);
+    juce::AudioBuffer<float> buffer(2, 480);
+    juce::MidiBuffer midi;
+    auto step = [&](bool host, int note, bool down, int expected) {
+        const auto event = down ? juce::MidiMessage::noteOn(1, note, 0.8f) : juce::MidiMessage::noteOff(1, note);
+        if (!(host ? midi.addEvent(event, 0) : processor.submitUiMidiMessage(event)))
+            return false;
+        // Count positive cycles during 100 ms after the attack settles.
+        int cycles = 0;
+        float previous = 0.0f;
+        for (int block = 0; block < 12; ++block)
+        {
+            processor.processBlock(buffer, midi);
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+            {
+                const auto value = buffer.getSample(0, i);
+                if (block >= 2 && previous <= 0.0f && value > 0.0f)
+                    ++cycles;
+                previous = value;
+            }
+        }
+        if (expected == 0)
+            return cycles == 0 && processor.getDiagnosticsSnapshot().activeVoices == 0;
+        const auto frequency = juce::MidiMessage::getMidiNoteInHertz(expected);
+        if (std::abs(cycles - frequency / 10.0) > 1.0)
+        {
+            std::cerr << "Expected MIDI note " << expected << ", heard " << cycles << " cycles in 100 ms.\n";
+            return false;
+        }
+        return true;
+    };
+
+    for (bool newestFirst : { true, false })
+    {
+        if (!step(hostFirst, 60, true, 60) || !step(true, 62, true, 62)
+            || !step(!hostFirst, 60, true, 60))
+            return false;
+        // Removing the newest C4 exposes D4, then the older C4. Removing the
+        // older C4 first leaves the newer C4 ahead of D4.
+        if (newestFirst)
+        {
+            if (!step(!hostFirst, 60, false, 62) || !step(true, 62, false, 60) || !step(hostFirst, 60, false, 0))
+                return false;
+        }
+        else if (!step(hostFirst, 60, false, 60) || !step(!hostFirst, 60, false, 62) || !step(true, 62, false, 0))
+            return false;
+    }
+    return true;
+}
+
 enum class ChordFixture { off, unison, overlapping };
 
 bool sharedNoteAfterSteal(bool hostFirst, ChordFixture chord)
@@ -810,6 +875,14 @@ int main()
             passed = false;
         }
     };
+    check(sharedMonoPriority(0, true), "Mono priority with host first");
+    check(sharedMonoPriority(0, false), "Mono priority with keyboard first");
+    check(sharedMonoPriority(1, true), "MonoLegato priority with host first");
+    check(sharedMonoPriority(1, false), "MonoLegato priority with keyboard first");
+    check(sharedMonoPriority(3, true), "Unison priority with host first");
+    check(sharedMonoPriority(3, false), "Unison priority with keyboard first");
+    check(sharedMonoPriority(0, true, true), "Mono priority with overlapping chords");
+    check(sharedMonoPriority(1, false, true), "MonoLegato priority with overlapping chords");
     check(sharedNoteAfterSteal(false, ChordFixture::off), "host reclaims stolen keyboard pitch");
     check(sharedNoteAfterSteal(true, ChordFixture::off), "keyboard reclaims stolen host pitch");
     check(sharedNoteAfterSteal(false, ChordFixture::unison), "host reclaims stolen keyboard unison chord");
