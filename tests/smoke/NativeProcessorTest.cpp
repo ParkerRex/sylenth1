@@ -260,6 +260,41 @@ bool rejectedOverwritePreservesPreset()
         && parameterMatches(processor, "transmod.5.source", static_cast<float>(synth::ModSource::Velocity));
 }
 
+bool restoreDiscardsOldMappedControllers()
+{
+    juce::TemporaryFile map(".json"), preset(".SynthiaPreset");
+    SynthAudioProcessor processor(map.getFile().getFullPathName().toStdString());
+    processor.prepareToPlay(48000.0, 128);
+    juce::String message;
+    constexpr auto level = "master.level_db";
+    if (!processor.assignMidiController(23, level, message)
+        || !writeParameter(processor, level, -24.0f)
+        || !processor.savePresetFile(preset.getFile(), "Quiet", message)
+        || !processor.loadPresetFile(preset.getFile(), message))
+        return false;
+
+    juce::MemoryBlock state;
+    processor.getStateInformation(state);
+    juce::AudioBuffer<float> buffer(2, 128);
+    auto send = [&] {
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::controllerEvent(1, 23, 127), 0);
+        processor.processBlock(buffer, midi);
+    };
+    auto tick = [] {
+        juce::Thread::sleep(35);
+        juce::Timer::callPendingTimersSynchronously();
+    };
+    send();
+    processor.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    tick();
+    if (!parameterMatches(processor, level, -24.0f) || processor.getPresetWorkflowSnapshot().dirty)
+        return false;
+    send();
+    tick();
+    return parameterMatches(processor, level, 12.0f) && processor.getPresetWorkflowSnapshot().dirty;
+}
+
 bool presetResetPreservesStoredBaseline()
 {
     SynthAudioProcessor source;
@@ -913,6 +948,7 @@ int main()
     check(recoverKeyboardArpLatch(false), "keyboard all-sound-off preserves host arp pitches");
     check(recoverKeyboardArpLatch(true), "keyboard overflow preserves host arp pitches");
     check(rejectedOverwritePreservesPreset(), "rejected overwrite preserves preset bytes and reloadability");
+    check(restoreDiscardsOldMappedControllers(), "restore cancels stale CC while accepting fresh input");
     check(longPresetNameRoundTrip(), "round-trip long preset display name through host state");
     check(hostTailIncludesDelayedRelease(), "host tail covers the delayed release");
     check(overlappingKeyboardNotes(true, false), "keyboard release preserves the host note");

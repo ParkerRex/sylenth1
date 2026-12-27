@@ -18,7 +18,7 @@
 class SynthAudioProcessor final : public juce::AudioProcessor, private juce::Timer, private juce::AudioProcessorValueTreeState::Listener
 {
 public:
-    SynthAudioProcessor();
+    explicit SynthAudioProcessor(std::filesystem::path mapFile = synth::defaultMidiControllerMapFile());
     ~SynthAudioProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
@@ -195,12 +195,6 @@ private:
         int size = 0;
     };
     std::array<UiMidiPacket, uiMidiCapacity> uiMidiPackets;
-
-    struct PendingMidiControllerValue
-    {
-        std::atomic<int> value { -1 };
-        std::atomic<std::uint32_t> sequence { 0 };
-    };
 
     struct RawParameterPointers
     {
@@ -453,6 +447,7 @@ private:
                                   bool updateProgramBaseline = true);
     int parameterIndexForId(const juce::String& parameterId) const;
     void applyPendingMidiLearns();
+    void discardPendingMappedControllers();
     void applyPendingMappedControllers();
     void applyMappedControllerValue(int parameterIndex, int controllerValue);
     void setMidiControllerStatus(const juce::String& status);
@@ -465,8 +460,8 @@ private:
     RawParameterPointers raw;
     RawNativeParameters nativeRaw;
     std::array<std::atomic<int>, 128> midiControllerParameterIndices {};
-    std::array<PendingMidiControllerValue, 128> pendingMidiControllerValues {};
-    std::array<std::uint32_t, 128> appliedMidiControllerSequences {};
+    std::array<std::atomic<int>, 128> pendingMidiControllerValues {};
+    const std::filesystem::path midiMapFile;
     std::atomic<int> pendingMidiLearnParameterIndex { -1 };
     std::atomic<int> learnedMidiControllerNumber { -1 };
     std::atomic<int> learnedMidiParameterIndex { -1 };

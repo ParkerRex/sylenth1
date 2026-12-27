@@ -131,11 +131,13 @@ float longestVoiceReleaseMs(const synth::SynthParameters& parameters) noexcept
 }
 } // namespace
 
-SynthAudioProcessor::SynthAudioProcessor()
+SynthAudioProcessor::SynthAudioProcessor(std::filesystem::path mapFile)
     : AudioProcessor(BusesProperties()
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-      parameters(*this, nullptr, "SYNTHIA_STATE", synth::createParameterLayout())
+      parameters(*this, nullptr, "SYNTHIA_STATE", synth::createParameterLayout()),
+      midiMapFile(std::move(mapFile))
 {
+    discardPendingMappedControllers();
     for (auto& parameterIndex : midiControllerParameterIndices)
         parameterIndex.store(-1, std::memory_order_relaxed);
 
@@ -403,9 +405,7 @@ void SynthAudioProcessor::handleMappedController(int controllerNumber, int contr
     if (parameterIndex < 0)
         return;
 
-    pendingMidiControllerValues[controllerIndex].value.store(std::clamp(controllerValue, 0, 127),
-                                                             std::memory_order_relaxed);
-    pendingMidiControllerValues[controllerIndex].sequence.fetch_add(1, std::memory_order_release);
+    pendingMidiControllerValues[controllerIndex].store(std::clamp(controllerValue, 0, 127), std::memory_order_release);
 }
 
 synth::RenderStats SynthAudioProcessor::renderSegment(juce::AudioBuffer<float>& buffer, int startSample, int numSamples) noexcept
@@ -1363,7 +1363,7 @@ bool SynthAudioProcessor::forgetMidiControllerForParameter(const juce::String& p
     }
 
     std::string error;
-    if (!synth::writeMidiControllerAssignments(synth::defaultMidiControllerMapFile(),
+    if (!synth::writeMidiControllerAssignments(midiMapFile,
                                                nextAssignments,
                                                error))
     {
@@ -1515,7 +1515,7 @@ void SynthAudioProcessor::loadMidiControllerAssignments()
 {
     {
         const juce::CriticalSection::ScopedLockType lock(midiControllerLock);
-        midiControllerAssignments = synth::readMidiControllerAssignments(synth::defaultMidiControllerMapFile());
+        midiControllerAssignments = synth::readMidiControllerAssignments(midiMapFile);
         midiControllerStatus = midiControllerAssignments.empty()
             ? "MIDI learn ready"
             : "Loaded " + juce::String(midiControllerAssignments.size()) + " MIDI CC mappings";
@@ -1589,7 +1589,7 @@ bool SynthAudioProcessor::assignMidiControllerInternal(int controllerNumber,
     if (persist)
     {
         std::string error;
-        if (!synth::writeMidiControllerAssignments(synth::defaultMidiControllerMapFile(),
+        if (!synth::writeMidiControllerAssignments(midiMapFile,
                                                    nextAssignments,
                                                    error))
         {
@@ -1728,18 +1728,26 @@ void SynthAudioProcessor::applyPendingMidiLearns()
                                  true);
 }
 
+void SynthAudioProcessor::discardPendingMappedControllers()
+{
+    for (auto& value : pendingMidiControllerValues)
+        value.store(-1, std::memory_order_release);
+}
+
 void SynthAudioProcessor::applyPendingMappedControllers()
 {
-    for (int controllerNumber = 0; controllerNumber < static_cast<int>(pendingMidiControllerValues.size()); ++controllerNumber)
-    {
-        const auto controllerIndex = static_cast<std::size_t>(controllerNumber);
-        const auto sequence = pendingMidiControllerValues[controllerIndex].sequence.load(std::memory_order_acquire);
-        if (sequence == appliedMidiControllerSequences[controllerIndex])
-            continue;
+    // Restore and consumption must serialize before taking a value out of its mailbox.
+    const juce::ScopedTryLock operationLock(programLock);
+    if (!operationLock.isLocked())
+        return;
 
-        appliedMidiControllerSequences[controllerIndex] = sequence;
-        const auto parameterIndex = midiControllerParameterIndices[controllerIndex].load(std::memory_order_acquire);
-        const auto controllerValue = pendingMidiControllerValues[controllerIndex].value.load(std::memory_order_relaxed);
+    for (std::size_t index = 0; index < pendingMidiControllerValues.size(); ++index)
+    {
+        auto& pending = pendingMidiControllerValues[index];
+        if (pending.load(std::memory_order_acquire) < 0)
+            continue;
+        const auto controllerValue = pending.exchange(-1, std::memory_order_acq_rel);
+        const auto parameterIndex = midiControllerParameterIndices[index].load(std::memory_order_acquire);
         if (parameterIndex >= 0 && controllerValue >= 0)
             applyMappedControllerValue(parameterIndex, controllerValue);
     }
@@ -1747,7 +1755,6 @@ void SynthAudioProcessor::applyPendingMappedControllers()
 
 void SynthAudioProcessor::applyMappedControllerValue(int parameterIndex, int controllerValue)
 {
-    const juce::ScopedLock operationLock(programLock);
     const auto& specs = synth::getParameterSpecs();
     if (parameterIndex < 0 || parameterIndex >= static_cast<int>(specs.size()))
         return;
@@ -2078,6 +2085,7 @@ bool SynthAudioProcessor::loadProgramBank(const juce::File& file, juce::String& 
     const auto xml = juce::parseXML(object->getProperty("program_state_xml").toString());
     if (xml == nullptr || !restoreProgramBankState(juce::ValueTree::fromXml(*xml), message))
         return false;
+    discardPendingMappedControllers();
     ProgramSlot selected;
     {
         const juce::ScopedLock lock(programLock);
@@ -2250,6 +2258,7 @@ void SynthAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
                         return;
                     state.removeChild(bank, nullptr);
                 }
+                discardPendingMappedControllers();
                 setSelectedPart(static_cast<int>(state.getProperty("selected_part", 0)));
                 const auto presetName = state.getProperty("current_preset", "Restored State").toString();
                 const auto presetPath = state.getProperty("current_preset_path", "").toString();
