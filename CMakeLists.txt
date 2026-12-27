@@ -111,6 +111,14 @@ set(SYNTHIA_COMMON_SOURCES
     src/voice/VoiceAllocator.cpp
     src/voice/VoiceAllocator.h)
 
+if(APPLE)
+    set(SYNTHIA_PLUGIN_FORMATS AU VST3 Standalone)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(SYNTHIA_PLUGIN_FORMATS VST3)
+else()
+    set(SYNTHIA_PLUGIN_FORMATS VST3 Standalone)
+endif()
+
 juce_add_plugin(SynthiaPlugin
     COMPANY_NAME "ParkerX"
     BUNDLE_ID "com.parkerx.synthia"
@@ -122,7 +130,7 @@ juce_add_plugin(SynthiaPlugin
     COPY_PLUGIN_AFTER_BUILD ${SYNTHIA_ENABLE_COPY_AFTER_BUILD}
     PLUGIN_MANUFACTURER_CODE PkRx
     PLUGIN_CODE SynA
-    FORMATS AU VST3 Standalone
+    FORMATS ${SYNTHIA_PLUGIN_FORMATS}
     PRODUCT_NAME "Synthia")
 
 target_sources(SynthiaPlugin
@@ -133,9 +141,28 @@ target_sources(SynthiaPlugin
         src/plugin/PluginProcessor.cpp
         src/plugin/PluginProcessor.h)
 
-foreach(SYNTHIA_PLUGIN_FORMAT_TARGET IN ITEMS SynthiaPlugin_AU SynthiaPlugin_VST3 SynthiaPlugin_Standalone)
-    juce_add_bundle_resources_directory(${SYNTHIA_PLUGIN_FORMAT_TARGET} "${CMAKE_CURRENT_SOURCE_DIR}/presets/factory")
-endforeach()
+set(SYNTHIA_FACTORY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/presets/factory")
+if(APPLE)
+    foreach(format IN LISTS SYNTHIA_PLUGIN_FORMATS)
+        if(TARGET SynthiaPlugin_${format})
+            juce_add_bundle_resources_directory(SynthiaPlugin_${format} "${SYNTHIA_FACTORY_DIR}")
+        endif()
+    endforeach()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET SynthiaPlugin_VST3)
+    # Relink on edits and changes to the file list, including preset deletions.
+    file(GLOB_RECURSE factory_files CONFIGURE_DEPENDS "${SYNTHIA_FACTORY_DIR}/*")
+    set(factory_manifest "${CMAKE_CURRENT_BINARY_DIR}/factory-files.txt")
+    file(GENERATE OUTPUT "${factory_manifest}" CONTENT "${factory_files}")
+    set_property(TARGET SynthiaPlugin_VST3 APPEND PROPERTY LINK_DEPENDS "${factory_manifest}" ${factory_files})
+
+    # Stage before JUCE generates the manifest and optionally copies the VST3.
+    get_target_property(vst3_bundle SynthiaPlugin_VST3 JUCE_PLUGIN_ARTEFACT_FILE)
+    set(factory_destination "${vst3_bundle}/Contents/Resources/factory")
+    add_custom_command(TARGET SynthiaPlugin_VST3 PRE_LINK
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${factory_destination}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${SYNTHIA_FACTORY_DIR}" "${factory_destination}"
+        VERBATIM)
+endif()
 
 target_compile_definitions(SynthiaPlugin
     PUBLIC

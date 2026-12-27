@@ -12,6 +12,35 @@ The dependency remains pinned to JUCE `8.0.18-security`. A clean checkout fetche
 
 JUCE's documented build requirements and deployment targets are in the [pinned README](https://github.com/juce-framework/JUCE/blob/8.0.18-security/README.md). Synthia's C++20 build and native Apple Silicon target deliberately use the newer shared floor above.
 
+## Experimental Linux VST3
+
+For local testing on Linux, build the VST3 with a C++20 compiler, CMake 3.24+, Git, pkg-config, Python 3 and JUCE's ALSA, FreeType, Fontconfig and X11 development dependencies. On Debian 13 these include `libasound2-dev libfreetype-dev libfontconfig-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxcomposite-dev libgl-dev`. Use an X11 desktop for editor tests. On bare Xvfb, start a window manager so JUCE can find the standard window properties. The release scripts target macOS.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DSYNTHIA_ENABLE_TESTS=ON
+cmake --build build --config Debug -j 4
+ctest --test-dir build -C Debug --output-on-failure
+./build/SynthiaRender --suite core --output-dir build/reports/core
+```
+
+Copy the **whole** `build/SynthiaPlugin_artefacts/Debug/VST3/Synthia.vst3` directory into a VST3 scan path such as `~/.vst3`. Keep `Contents/Resources/factory` alongside `Contents/<architecture>-linux`. The plug-in resolves its own module path. A host's working directory may have unrelated presets.
+
+For an isolated smoke test, build the small JUCE host separately. If you set `SYNTHIA_JUCE_PATH` for the main build, use the same absolute path below in place of `build/_deps/juce-src`. Run from the repository root with an X display.
+
+```bash
+cmake -S tests/host -B build/host-test -DCMAKE_BUILD_TYPE=Debug \
+  -DSYNTHIA_JUCE_PATH="$PWD/build/_deps/juce-src"
+cmake --build build/host-test -j 4
+host="$PWD/build/host-test/SynthiaVst3Host"
+test_home=$(mktemp -d)
+mkdir -p "$test_home/.vst3" "$test_home/work"
+cp -R build/SynthiaPlugin_artefacts/Debug/VST3/Synthia.vst3 "$test_home/.vst3/"
+diff -r presets/factory "$test_home/.vst3/Synthia.vst3/Contents/Resources/factory"
+(cd "$test_home/work" && HOME="$test_home" "$host" "$test_home/.vst3/Synthia.vst3" 18)
+```
+
+The host scans the copied bundle, opens and closes its editor, and exercises each factory program with a single MIDI note, release, CC120 panic and an edited state restored into a fresh instance. Slot 0 is built-in Init. The remaining 17 programs come from the installed files. Also verify in REAPER with a clean scan and a saved and reopened project before claiming host compatibility.
+
 ## Developer host-validation build
 
 ```bash

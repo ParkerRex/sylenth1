@@ -22,9 +22,6 @@
 #if JUCE_MAC || JUCE_LINUX
 #include <fcntl.h>
 #include <unistd.h>
-#endif
-
-#if JUCE_MAC
 #include <dlfcn.h>
 #endif
 
@@ -365,16 +362,27 @@ void applyModSlotObject(juce::ValueTree& state, const juce::var& slotVar)
 
 std::filesystem::path bundleFactoryPresetDirectory()
 {
-#if JUCE_MAC
+#if JUCE_MAC || JUCE_LINUX
     Dl_info info {};
     if (dladdr(reinterpret_cast<const void*>(&bundleFactoryPresetDirectory), &info) != 0
         && info.dli_fname != nullptr)
     {
         const auto binary = std::filesystem::path { info.dli_fname };
+#if JUCE_LINUX
+        // Resolve the module itself, not the host executable or its working directory.
+        // Even an incomplete VST3 must not pick up an unrelated host's presets.
+        if (binary.extension() == ".so")
+        {
+            std::error_code error;
+            const auto module = std::filesystem::canonical(binary, error);
+            return (error ? binary : module).parent_path().parent_path() / "Resources" / "factory";
+        }
+#else
         const auto resources = binary.parent_path().parent_path() / "Resources" / "factory";
         std::error_code error;
         if (std::filesystem::exists(resources, error) && !error)
             return resources;
+#endif
     }
 #endif
 
