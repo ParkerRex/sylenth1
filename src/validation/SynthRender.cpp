@@ -1,3 +1,4 @@
+#include "Control.h"
 #include "../dsp/Filter.h"
 #include "../dsp/OscillatorStack.h"
 #include "../dsp/SynthEngine.h"
@@ -300,6 +301,7 @@ Options parseOptions(int argc, char* argv[])
         else if (arg == "--help" || arg == "-h")
         {
             std::cout << "Usage:\n";
+            std::cout << "  SynthiaRender --control [--root DIRECTORY] [--allow-overwrite]  (JSON lines on stdin)\n";
             std::cout << "  SynthiaRender --smoke --output <path>\n";
             std::cout << "  SynthiaRender --list-parameters --output <path>\n";
             std::cout << "  SynthiaRender --validate-presets <dir> --output <path>\n";
@@ -1231,9 +1233,11 @@ public:
     juce::AudioProcessorValueTreeState parameters;
 };
 
-bool applyPreparedStateParameters(const juce::ValueTree& state,
-                                  synth::SynthParameters& parameters,
-                                  std::string& error)
+} // namespace
+
+bool synth::control::applyPreparedStateParameters(const juce::ValueTree& state,
+                                                  synth::SynthParameters& parameters,
+                                                  std::string& error)
 {
     if (!state.isValid())
     {
@@ -1292,6 +1296,10 @@ bool applyPreparedStateParameters(const juce::ValueTree& state,
     }
     return true;
 }
+
+namespace
+{
+using synth::control::applyPreparedStateParameters;
 
 bool prepareRandomizedParameters(std::uint32_t seed,
                                  synth::SynthParameters& parameters,
@@ -1417,13 +1425,13 @@ void handleRenderMidi(synth::SynthEngine& engine, const juce::MidiMessage& messa
         engine.setAftertouch(static_cast<float>(message.getChannelPressureValue()) / 127.0f);
 }
 
-void writeLittleEndian16(std::ofstream& out, std::uint16_t value)
+void writeLittleEndian16(std::ostream& out, std::uint16_t value)
 {
     out.put(static_cast<char>(value & 0xffu));
     out.put(static_cast<char>((value >> 8u) & 0xffu));
 }
 
-void writeLittleEndian32(std::ofstream& out, std::uint32_t value)
+void writeLittleEndian32(std::ostream& out, std::uint32_t value)
 {
     out.put(static_cast<char>(value & 0xffu));
     out.put(static_cast<char>((value >> 8u) & 0xffu));
@@ -1431,15 +1439,14 @@ void writeLittleEndian32(std::ofstream& out, std::uint32_t value)
     out.put(static_cast<char>((value >> 24u) & 0xffu));
 }
 
-bool writeWav16(const std::filesystem::path& path, const std::vector<float>& left,
-                const std::vector<float>& right, int sampleRate)
-{
-    ensureParentDirectory(path);
+} // namespace
 
+void synth::control::encodeWav16(std::ostream& out, const std::vector<float>& left,
+                                 const std::vector<float>& right, int sampleRate)
+{
     const auto sampleCount = std::min(left.size(), right.size());
     const auto dataBytes = static_cast<std::uint32_t>(sampleCount * 2u * sizeof(std::int16_t));
 
-    std::ofstream out(path, std::ios::binary);
     out.write("RIFF", 4);
     writeLittleEndian32(out, 36u + dataBytes);
     out.write("WAVE", 4);
@@ -1462,6 +1469,17 @@ bool writeWav16(const std::filesystem::path& path, const std::vector<float>& lef
         writeLittleEndian16(out, static_cast<std::uint16_t>(l));
         writeLittleEndian16(out, static_cast<std::uint16_t>(r));
     }
+}
+
+namespace
+{
+bool writeWav16(const std::filesystem::path& path, const std::vector<float>& left,
+                const std::vector<float>& right, int sampleRate)
+{
+    ensureParentDirectory(path);
+
+    std::ofstream out(path, std::ios::binary);
+    synth::control::encodeWav16(out, left, right, sampleRate);
     return finishArtifact(out, path);
 }
 
@@ -3369,6 +3387,11 @@ int main(int argc, char* argv[])
 try
 {
     const juce::ScopedJuceInitialiser_GUI juceInitialiser;
+    if (argc > 1 && std::string_view(argv[1]) == "--control")
+    {
+        RenderParameterOwner owner;
+        return synth::control::run(argc, argv, owner.parameters);
+    }
     const auto options = parseOptions(argc, argv);
 
     if (!options.argumentError.empty())

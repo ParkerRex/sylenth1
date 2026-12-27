@@ -1,0 +1,207 @@
+"""Black-box control checks. All files and synthetic notes belong to this run."""
+
+import json
+import math
+from pathlib import Path
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import wave
+
+RENDERER = Path(sys.argv.pop(1)).resolve()
+LEVEL = "master.level_db"
+ON = {"type": "note_on", "note": 60, "velocity": 88, "sample": 317}
+OFF = {"type": "note_off", "note": 60, "sample": 4401}
+PANIC = {"type": "panic", "sample": 7219}
+
+
+def command(op, **args):
+    return {"version": 1, "op": op, **args}
+
+
+def render(path, **args):
+    return command("render", **{"path": path, "events": [ON, OFF], "frames": 8192, "tail": 24000, **args})
+
+
+def batch(value, **more):
+    return command("apply_batch", values={LEVEL: value, **more})
+
+
+def lines(requests):
+    return "".join((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in requests)
+
+
+class ControlTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(dir=RENDERER.parent)
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.cli = [RENDERER, "--control", "--root", self.root]
+
+    def call(self, *requests, code=0, options=()):
+        p = subprocess.run([*self.cli, *options], input=lines(requests), capture_output=True,
+                           text=True, timeout=60, cwd=self.root)
+        self.assertEqual(p.returncode, code, p.stderr + p.stdout[:500])
+        responses = [json.loads(line) for line in p.stdout.splitlines()]
+        self.assertEqual(len(responses), len(requests))
+        for r in responses:
+            self.assertEqual(r["version"], 1)
+            if code == 0:
+                self.assertTrue(r["ok"], str(r)[:500])
+            if not r["ok"]:
+                self.assertTrue(r["error"]["code"] and r["error"]["message"])
+        return responses
+
+    def audio(self, name):
+        with wave.open(str(self.root / name), "rb") as wav:
+            self.assertEqual((wav.getnchannels(), wav.getsampwidth()), (2, 2))
+            return list(struct.iter_unpack("<hh", wav.readframes(wav.getnframes())))
+
+    def test_registry_and_atomic_edits(self):
+        cap, desc = self.call(command("capabilities"), command("describe_parameters"))
+        self.assertEqual(cap["result"]["preset_schema"], 2)
+        entries = desc["result"]
+        by_id = {p["id"]: p for p in entries}
+        self.assertEqual(len(by_id), len(entries))
+        self.assertEqual(by_id[LEVEL]["unit"], "dB")
+        for entry in entries:
+            self.assertTrue({"default", "type", "choices", "automatable", "unit", "minimum", "maximum"} <= entry.keys())
+        choice = next(p for p in entries if p["type"] == "choice")
+        switch = next(p for p in entries if p["type"] == "bool")
+        self.assertIn(choice["value"], choice["choices"])
+        values = {choice["id"]: choice["choices"][-1], switch["id"]: not switch["value"]}
+        applied, = self.call(batch(-12.003, **values))
+        self.assertAlmostEqual(applied["result"].pop(LEVEL), -12, places=3)
+        self.assertEqual(applied["result"], values)
+        bad = [batch(-6, z_unknown=1), batch(False), batch(12.01), batch("-9"),
+               batch(-3, **{choice["id"]: 0}), batch(-4, **{choice["id"]: "bogus"}),
+               batch(-6, **{switch["id"]: 1}), command("apply_batch", values={}),
+               command("init", version=2), command("init", extra=True), command("launch"),
+               '{"version":1,"op":"init","op":"init"}', '{"version":1,"op":"init"} trailing',
+               '{"version":1,"op":"init","x":1e999}', "[" * 10000]
+        first, *errors, last = self.call(batch(-12), *bad, command("read", id=LEVEL), code=2)
+        self.assertTrue(all(not r["ok"] for r in errors))
+        self.assertEqual(first, last)
+
+    def test_recall_and_validate(self):
+        path = "State.SynthiaPreset"
+        capture = command("capture_preset")
+        load = command("load_preset", path=path)
+        _, before, _, _, _, init, _, after = self.call(
+            batch(-13), capture, command("save_preset", path=path), command("init"),
+            command("validate_preset", path=path), capture, load, capture)
+        self.assertEqual(before["result"], json.loads((self.root / path).read_text()))
+        self.assertEqual(before, after)
+        self.assertNotEqual(init, after)
+        for mutate in (lambda doc: doc.update(version=2),
+                       lambda doc: doc["preset"].update(schema_version=42),
+                       lambda doc: doc["preset"]["parameters"].update({LEVEL: "bad"})):
+            data = json.loads(json.dumps(before["result"]))
+            mutate(data)
+            (self.root / path).write_text(json.dumps(data))
+            _, rejected, current = self.call(batch(-13), load, capture, code=2)
+            self.assertFalse(rejected["ok"])
+            self.assertEqual(current, before)
+        seed = command("randomize", seed=42)
+        _, first, _, second = self.call(seed, capture, seed, capture)
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, init)
+
+    def test_audio(self):
+        full, _, quiet, repeat, split = self.call(
+            render("full.wav"), batch(-12), render("quiet.wav"), render("again.wav"),
+            render("split.wav", block_size=61))
+        self.assertTrue(math.isfinite(full["result"]["peak"]))
+        self.assertGreater(full["result"]["rms"], 0)
+        self.assertAlmostEqual(quiet["result"]["rms"] / full["result"]["rms"], 10 ** (-12 / 20), places=4)
+        self.assertEqual(repeat["result"]["active_voices"], 0)
+        self.assertEqual(split["result"]["frames"], 32192)
+        samples = self.audio("full.wav")
+        self.assertEqual(len(samples), 32192)
+        self.assertTrue(all(s == (0, 0) for s in samples[:317]))
+        self.assertTrue(all(any(s[c] for s in samples[317:4000]) for c in (0, 1)))
+        self.assertTrue(all(s == (0, 0) for s in samples[-1000:]))
+        self.assertEqual(self.audio("quiet.wav"), self.audio("again.wav"))
+        self.assertEqual(self.audio("quiet.wav"), self.audio("split.wav"))
+
+    def test_sustain_and_panic(self):
+        held = [ON, {"type": "sustain", "down": True, "sample": 4000}, OFF]
+        mod = [{"type": "pitch", "value": 0.75, "sample": 320},
+               {"type": "modulation", "value": 0.5, "sample": 370}]
+        a, b, c = self.call(render("held.wav", events=held), render("panic.wav", events=held + [PANIC]),
+                            render("pitch.wav", events=[ON, *mod, OFF], sample_rate=44100))
+        self.assertGreater(a["result"]["active_voices"], 0)
+        self.assertEqual(b["result"]["active_voices"], 0)
+        held_audio, panic_audio = self.audio("held.wav"), self.audio("panic.wav")
+        self.assertEqual(held_audio[:7219], panic_audio[:7219])
+        self.assertTrue(any(s != (0, 0) for s in held_audio[7219:]))
+        self.assertTrue(all(s == (0, 0) for s in panic_audio[7219:]))
+        self.assertEqual(c["result"]["sample_rate"], 44100)
+
+    def test_event_and_resource_limits(self):
+        invalid = [render("x.wav", events=events) for events in (
+            [OFF, ON], [ON, {**OFF, "sample": 8192}], [{**ON, "velocity": 0}],
+            [{**ON, "note": 128}], [{**ON, "sample": 1.25}], [ON] * 4097,
+            [{"type": "pitch", "value": 2, "sample": 0}], [{"type": "unknown", "sample": 0}])]
+        invalid += [render("x.wav", **args) for args in (
+            {"frames": 2880000}, {"tail": -1}, {"sample_rate": 1}, {"block_size": 8193},
+            {"frames": 2 ** 64 - 1}, {"overwrite": 1})]
+        self.assertFalse(any(r["ok"] for r in self.call(*invalid, code=2)))
+        self.call(" " * 1048577, code=2)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_file_boundary(self):
+        target = self.root / "keep.wav"
+        target.write_bytes(b"keep")
+        (self.root / "link.wav").symlink_to(target)
+        (self.root / "link.SynthiaPreset").symlink_to(target)
+        failed = self.call(render("keep.wav"), render("keep.wav", overwrite=True), render("../escape.wav"),
+                           render(str(target)), render("link.wav"), command("load_preset", path="link.SynthiaPreset"),
+                           command("save_preset", path="keep.wav"), code=3)
+        self.assertFalse(any(r["ok"] for r in failed))
+        self.call(render("link.wav", overwrite=True), code=3, options=["--allow-overwrite"])
+        self.assertEqual(target.read_bytes(), b"keep")
+        self.call(render("keep.wav", overwrite=True), options=["--allow-overwrite"])
+        self.audio("keep.wav")
+        self.cli = [RENDERER, "--control"]
+        self.call(render("denied.wav"), code=3)
+        self.assertFalse((self.root / "denied.wav").exists())
+
+    def test_publish_race(self):
+        with subprocess.Popen(self.cli, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as first, \
+             subprocess.Popen(self.cli, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as second:
+            for process in (first, second):
+                process.stdin.write(lines([render("race.wav")]))
+                process.stdin.close()
+            self.assertEqual(sorted(p.wait(timeout=20) for p in (first, second)), [0, 3])
+            self.assertEqual(sum(json.loads(p.stdout.readline())["ok"] for p in (first, second)), 1)
+        self.audio("race.wav")
+        self.assertEqual(list(self.root.iterdir()), [self.root / "race.wav"])
+
+    def test_interrupt(self):
+        target = self.root / "old.wav"
+        target.write_bytes(b"keep")
+        with subprocess.Popen([*self.cli, "--allow-overwrite"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, cwd=self.root) as process:
+            try:
+                process.stdin.write(lines([command("init"), render("old.wav", frames=2880000, tail=0,
+                                    events=[ON], block_size=1, overwrite=True)]))
+                process.stdin.flush()
+                self.assertTrue(json.loads(process.stdout.readline())["ok"])
+                time.sleep(0.05)
+                process.send_signal(signal.SIGINT)
+                self.assertEqual(process.wait(timeout=10), 130)
+                self.assertEqual(json.loads(process.stdout.readline())["error"]["code"], "interrupted")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        self.assertEqual(target.read_bytes(), b"keep")
+        self.assertEqual(list(self.root.iterdir()), [target])
+
+
+if __name__ == "__main__":
+    unittest.main()
