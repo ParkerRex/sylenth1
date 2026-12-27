@@ -561,10 +561,10 @@ private:
     class ParameterAccessibilityHandler final : public juce::AccessibilityHandler
     {
     public:
-        explicit ParameterAccessibilityHandler(ClassicParameterControl& component)
-            : AccessibilityHandler(component, component.isToggleControl() ? juce::AccessibilityRole::toggleButton : (component.specification != nullptr && component.specification->kind == synth::ParameterKind::Choice ? juce::AccessibilityRole::comboBox : juce::AccessibilityRole::slider),
-                                   actions(component), Interfaces { std::make_unique<ValueInterface>(component) }),
-              control(component) {}
+        explicit ParameterAccessibilityHandler(ClassicParameterControl& targetControl)
+            : AccessibilityHandler(targetControl, targetControl.isToggleControl() ? juce::AccessibilityRole::toggleButton : (targetControl.specification != nullptr && targetControl.specification->kind == synth::ParameterKind::Choice ? juce::AccessibilityRole::comboBox : juce::AccessibilityRole::slider),
+                                   actions(targetControl), Interfaces { std::make_unique<ValueInterface>(targetControl) }),
+              control(targetControl) {}
         juce::AccessibleState getCurrentState() const override
         {
             auto state = AccessibilityHandler::getCurrentState();
@@ -807,10 +807,10 @@ private:
     class ActionAccessibilityHandler final : public juce::AccessibilityHandler
     {
     public:
-        explicit ActionAccessibilityHandler(ClassicAction& component)
-            : AccessibilityHandler(component, component.selectableAction ? juce::AccessibilityRole::radioButton : juce::AccessibilityRole::button,
-                                   actions(component)),
-              control(component) {}
+        explicit ActionAccessibilityHandler(ClassicAction& targetControl)
+            : AccessibilityHandler(targetControl, targetControl.selectableAction ? juce::AccessibilityRole::radioButton : juce::AccessibilityRole::button,
+                                   actions(targetControl)),
+              control(targetControl) {}
         juce::AccessibleState getCurrentState() const override
         {
             auto state = AccessibilityHandler::getCurrentState();
