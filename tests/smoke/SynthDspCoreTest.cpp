@@ -10,6 +10,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace
@@ -157,16 +158,42 @@ bool testSubOctave()
 
 bool testOscillatorDetuneNoiseAndSync()
 {
-    for (int count = 1; count <= 5; ++count)
+    for (int count = 1; count <= 8; ++count)
     {
-        for (int index = 0; index < count; ++index)
+        for (const float amount : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
         {
-            const auto opposite = count - 1 - index;
-            const auto sum = synth::OscillatorStack::detuneOffsetCents(index, count, 0.7f)
-                + synth::OscillatorStack::detuneOffsetCents(opposite, count, 0.7f);
-            if (std::abs(sum) > 0.0001f)
-                return false;
+            for (int index = 0; index < count; ++index)
+            {
+                const auto opposite = count - 1 - index;
+                const auto sum = synth::OscillatorStack::detuneOffsetCents(index, count, amount)
+                    + synth::OscillatorStack::detuneOffsetCents(opposite, count, amount);
+                if (std::abs(sum) > 0.0001f)
+                    return false;
+            }
         }
+    }
+
+    // Isolate one voice per channel and check actual pitches on both sides of the knee.
+    synth::OscillatorStack stack;
+    stack.prepare(48000.0);
+    synth::LayerOscillatorParameters slot;
+    slot.waveform = synth::OscillatorSlotWaveform::Sine;
+    slot.voices = 2;
+    slot.stereo = 1.0f;
+    std::vector<float> left(24000), right(24000);
+    for (const auto& [amount, cents] : { std::pair { 0.25f, 2.8125f }, std::pair { 0.5f, 11.25f },
+                                        std::pair { 0.75f, 97.0625f }, std::pair { 1.0f, 332.0f } })
+    {
+        slot.detune = amount;
+        for (std::size_t sample = 0; sample < left.size(); ++sample)
+        {
+            const auto frame = stack.renderNative(69.0f, slot, 0.0f, 0.0f);
+            left[sample] = frame.left;
+            right[sample] = frame.right;
+        }
+        if (std::abs(centsBetween(estimateFrequency(left, 48000.0), 440.0f) + cents) > 0.2f
+            || std::abs(centsBetween(estimateFrequency(right, 48000.0), 440.0f) - cents) > 0.2f)
+            return false;
     }
 
     synth::OscillatorStack noiseA;
