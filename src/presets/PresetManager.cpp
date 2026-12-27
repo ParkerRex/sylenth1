@@ -1141,6 +1141,36 @@ static juce::ValueTree preparePresetPayload(const juce::AudioProcessorValueTreeS
     return state;
 }
 
+static PresetLoadResult prepareValidatedPayload(const juce::AudioProcessorValueTreeState& parameters,
+                                                const juce::DynamicObject& object)
+{
+    PresetLoadResult result;
+    auto state = preparePresetPayload(parameters, object);
+    result.loaded = true;
+    result.displayName = propertyString(object, "display_name");
+    result.message = "Loaded preset: " + result.displayName;
+    state.setProperty("schema_version", 2, nullptr);
+    state.setProperty("plugin_version", SYNTHIA_PROJECT_VERSION, nullptr);
+    state.setProperty("current_preset", juce::String(result.displayName), nullptr);
+    result.fingerprint = fingerprintPresetState(state);
+    result.state = state;
+    return result;
+}
+
+PresetLoadResult preparePresetDocument(const juce::AudioProcessorValueTreeState& parameters,
+                                       const juce::var& document)
+{
+    const auto validation = validatePresetDocument(document);
+    if (!validation.passed())
+    {
+        PresetLoadResult result;
+        result.message = validation.errors.front();
+        return result;
+    }
+
+    return prepareValidatedPayload(parameters, *presetPayloadObject(*document.getDynamicObject()));
+}
+
 PresetLoadResult preparePresetState(juce::AudioProcessorValueTreeState& parameters,
                                     const std::filesystem::path& path)
 {
@@ -1161,16 +1191,7 @@ PresetLoadResult preparePresetState(juce::AudioProcessorValueTreeState& paramete
         return result;
     }
 
-    auto state = preparePresetPayload(parameters, *object);
-    result.loaded = true;
-    result.displayName = propertyString(*object, "display_name");
-    result.message = "Loaded preset: " + result.displayName;
-    state.setProperty("schema_version", 2, nullptr);
-    state.setProperty("plugin_version", SYNTHIA_PROJECT_VERSION, nullptr);
-    state.setProperty("current_preset", juce::String(result.displayName), nullptr);
-    result.fingerprint = fingerprintPresetState(state);
-    result.state = state;
-    return result;
+    return prepareValidatedPayload(parameters, *object);
 }
 
 PresetLoadResult prepareInitPresetState(juce::AudioProcessorValueTreeState& parameters)
@@ -1353,54 +1374,16 @@ PresetLoadResult loadPresetIntoState(juce::AudioProcessorValueTreeState& paramet
     return result;
 }
 
-bool writeCurrentPreset(const juce::AudioProcessorValueTreeState& parameters,
-                        const std::filesystem::path& path,
-                        const std::string& displayName,
-                        std::string& error)
+juce::var capturePresetDocument(const juce::AudioProcessorValueTreeState& parameters,
+                                const PresetWriteMetadata& info)
 {
-    PresetWriteOptions options;
-    options.metadata.displayName = displayName;
-    return writeCurrentPreset(parameters, path, options, error);
-}
-
-bool writeCurrentPreset(const juce::AudioProcessorValueTreeState& parameters,
-                        const std::filesystem::path& path,
-                        const PresetWriteOptions& options,
-                        std::string& error,
-                        juce::ValueTree* savedState)
-{
-    const auto destination = withPresetExtension(path);
-    const auto safeName = options.metadata.displayName.empty() ? std::string("User Preset")
-                                                               : options.metadata.displayName;
-    std::error_code existsError;
-    const auto destinationExists = std::filesystem::exists(destination, existsError);
-    if (existsError)
-    {
-        error = "could not inspect preset destination: " + existsError.message();
-        return false;
-    }
-
-    if (options.mode == PresetWriteMode::CreateNew && destinationExists)
-    {
-        error = "preset already exists: " + destination.string();
-        return false;
-    }
-
-    std::error_code createError;
-    if (!destination.parent_path().empty())
-        std::filesystem::create_directories(destination.parent_path(), createError);
-    if (createError)
-    {
-        error = "could not create preset directory: " + createError.message();
-        return false;
-    }
-
-    const auto author = options.metadata.author.empty() ? std::string("User") : options.metadata.author;
-    const auto description = options.metadata.description.empty()
+    const auto safeName = info.displayName.empty() ? std::string("User Preset") : info.displayName;
+    const auto author = info.author.empty() ? std::string("User") : info.author;
+    const auto description = info.description.empty()
         ? "User preset saved from the Synthia editor."
-        : options.metadata.description;
-    const auto bank = options.metadata.bank.empty() ? std::string("User") : options.metadata.bank;
-    const auto category = options.metadata.category.empty() ? std::string("User") : options.metadata.category;
+        : info.description;
+    const auto bank = info.bank.empty() ? std::string("User") : info.bank;
+    const auto category = info.category.empty() ? std::string("User") : info.category;
 
     auto preset = std::make_unique<juce::DynamicObject>();
     preset->setProperty("schema_version", 2);
@@ -1409,9 +1392,9 @@ bool writeCurrentPreset(const juce::AudioProcessorValueTreeState& parameters,
     preset->setProperty("display_name", juce::String(safeName));
     preset->setProperty("author", juce::String(author));
     preset->setProperty("description", juce::String(description));
-    const auto tagsToWrite = options.metadata.tags.empty()
+    const auto tagsToWrite = info.tags.empty()
         ? std::vector<std::string> { "user" }
-        : options.metadata.tags;
+        : info.tags;
     auto tags = juce::Array<juce::var> {};
     for (const auto& tag : tagsToWrite)
     {
@@ -1455,7 +1438,50 @@ bool writeCurrentPreset(const juce::AudioProcessorValueTreeState& parameters,
     envelope->setProperty("preview", juce::var(preview.release()));
     envelope->setProperty("preset", juce::var(preset.release()));
 
-    const auto presetJson = juce::JSON::toString(juce::var(envelope.release()), true);
+    return juce::var(envelope.release());
+}
+
+bool writeCurrentPreset(const juce::AudioProcessorValueTreeState& parameters,
+                        const std::filesystem::path& path,
+                        const std::string& displayName,
+                        std::string& error)
+{
+    PresetWriteOptions options;
+    options.metadata.displayName = displayName;
+    return writeCurrentPreset(parameters, path, options, error);
+}
+
+bool writeCurrentPreset(const juce::AudioProcessorValueTreeState& parameters,
+                        const std::filesystem::path& path,
+                        const PresetWriteOptions& options,
+                        std::string& error,
+                        juce::ValueTree* savedState)
+{
+    const auto destination = withPresetExtension(path);
+    std::error_code existsError;
+    const auto destinationExists = std::filesystem::exists(destination, existsError);
+    if (existsError)
+    {
+        error = "could not inspect preset destination: " + existsError.message();
+        return false;
+    }
+
+    if (options.mode == PresetWriteMode::CreateNew && destinationExists)
+    {
+        error = "preset already exists: " + destination.string();
+        return false;
+    }
+
+    std::error_code createError;
+    if (!destination.parent_path().empty())
+        std::filesystem::create_directories(destination.parent_path(), createError);
+    if (createError)
+    {
+        error = "could not create preset directory: " + createError.message();
+        return false;
+    }
+
+    const auto presetJson = juce::JSON::toString(capturePresetDocument(parameters, options.metadata), true);
     const auto document = juce::JSON::parse(presetJson);
     const auto validation = validatePresetDocument(document);
     if (!validation.passed())

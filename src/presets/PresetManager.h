@@ -127,6 +127,11 @@ bool setPresetFavorite(const std::filesystem::path& path,
                        bool favorite,
                        std::string& error);
 
+PresetLoadResult preparePresetDocument(const juce::AudioProcessorValueTreeState& parameters,
+                                       const juce::var& document);
+juce::var capturePresetDocument(const juce::AudioProcessorValueTreeState& parameters,
+                                const PresetWriteMetadata& metadata);
+
 PresetLoadResult preparePresetState(juce::AudioProcessorValueTreeState& parameters,
                                     const std::filesystem::path& path);
 PresetLoadResult prepareInitPresetState(juce::AudioProcessorValueTreeState& parameters);
