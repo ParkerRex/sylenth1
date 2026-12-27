@@ -19,6 +19,8 @@ Synthia is a C++20 JUCE instrument with native macOS AU, VST3, and Standalone ta
 
 Each note owns four oscillator stacks, with up to eight oscillator voices per slot and independent stereo distribution. A1/A2 form source bus A; B1/B2 form source bus B. Each part filter independently selects no input, A, B, or A+B. The selected stereo signal passes through that part's filter and amp envelope. Part output level/pan/mute/solo apply before the parts are mixed.
 
+Detune spaces the voices of each oscillator evenly around the played pitch. A single voice stays in tune. For a stored value `d` from 0 to 1, the outer offset in cents is ±(45d² + 287 max(0, 2d − 1)²). The curve and its slope are continuous at 0.5. Presets, saved sessions and automation keep their values. Settings up to 0.5 retain the previous tuning. Above 0.5 the spread widens, reaching ±332 cents at 1 instead of ±45.
+
 Source selection and destination output controls have different roles: muting Part B's output does not prevent its oscillators feeding Filter A through explicit cross-routing. Zero oscillator voices disables that source. There is no hidden secondary enabled switch that makes a visible nonzero voice count silent.
 
 The mixed voice output enters the fixed master rack: distortion, phaser, chorus, EQ, reverb, delay, compressor. Master level applies after effects. Native synthesis is not normalized into a legacy shared-filter path. Output guards protect against invalid/runaway values without presenting normal above-unity floating-point output as an automatic fault.

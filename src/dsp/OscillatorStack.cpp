@@ -511,7 +511,9 @@ float OscillatorStack::detuneOffsetCents(int index, int count, float detune) noe
 
     const auto normalizedIndex = (2.0f * static_cast<float>(index) / static_cast<float>(count - 1)) - 1.0f;
     const auto shapedDetune = clampUnitFast(detune);
-    const auto cents = 45.0f * shapedDetune * shapedDetune;
+    // Retain fine tuning through the midpoint, then extend the range with a continuous slope.
+    const auto upper = std::max(0.0f, 2.0f * shapedDetune - 1.0f);
+    const auto cents = 45.0f * shapedDetune * shapedDetune + (332.0f - 45.0f) * upper * upper;
     return normalizedIndex * cents;
 }
 
