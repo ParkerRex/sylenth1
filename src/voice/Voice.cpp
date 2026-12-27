@@ -120,7 +120,7 @@ int layerOscillatorIndex(int layerIndex, int oscillatorIndex) noexcept
 void Voice::prepare(double newSampleRate)
 {
     sampleRate = std::isfinite(newSampleRate) && newSampleRate > 0.0 ? newSampleRate : 44100.0;
-    retriggerLength = std::max(1, static_cast<int>(std::round(std::min(sampleRate, 768000.0) * 0.002)));
+    retriggerLength = std::max(1, static_cast<int>(std::round(std::min(sampleRate, 768000.0) * retriggerBlendSeconds)));
     retriggerRemaining = 0;
     lastOutput = {};
     for (auto& envelope : partAmpEnvelopes) envelope.prepare(sampleRate);

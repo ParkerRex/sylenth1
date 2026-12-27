@@ -497,6 +497,49 @@ bool longPresetNameRoundTrip()
         && parameterMatches(restored, "layer.1.osc.1.octave", 2.0f);
 }
 
+bool hostTailCoversRetrigger(double sampleRate)
+{
+    SynthAudioProcessor processor;
+    if (!writeParameter(processor, "voice.mode", 0.0f)
+        || !writeParameter(processor, "layer.1.osc.1.waveform", 3.0f)
+        || !writeParameter(processor, "layer.1.amp_env.sustain", 1.0f))
+        return false;
+    processor.prepareToPlay(sampleRate, 512);
+    juce::AudioBuffer<float> buffer(2, 512);
+    juce::MidiBuffer midi;
+    const auto on = juce::MidiMessage::noteOn(1, 60, 0.8f);
+    const auto off = juce::MidiMessage::noteOff(1, 60);
+    for (const auto releaseMs : { 0.0f, 0.25f, 1.0f, 4.0f })
+    {
+        for (const auto* id : { "mod_env.release_ms", "mod_env.2.release_ms",
+                                "layer.1.amp_env.release_ms", "layer.2.amp_env.release_ms" })
+            if (!writeParameter(processor, id, releaseMs))
+                return false;
+
+        // Hosts may query before any MIDI. Release the reused voice just one sample into its blend.
+        const auto tail = processor.getTailLengthSeconds();
+        midi.addEvent(on, 0);
+        for (int block = 0; block < 30; ++block)
+            processor.processBlock(buffer, midi);
+        midi.addEvent(off, 0);
+        midi.addEvent(on, 0);
+        midi.addEvent(off, 1);
+        processor.processBlock(buffer, midi);
+
+        const auto expected = std::max(0.002, static_cast<double>(releaseMs) * 0.001);
+        if (!std::isfinite(tail) || std::abs(tail - expected) > 1.0 / sampleRate)
+        {
+            std::cerr << "Retrigger tail at " << sampleRate << " Hz: " << tail << " s, expected " << expected << " s.\n";
+            return false;
+        }
+        const auto end = 1 + static_cast<int>(std::ceil(tail * sampleRate));
+        if (!(buffer.getMagnitude(1, end - 1) > 1.0e-5f
+              && buffer.getMagnitude(end, buffer.getNumSamples() - end) <= 1.0e-6f))
+            return false;
+    }
+    return true;
+}
+
 bool hostTailIncludesDelayedRelease()
 {
     SynthAudioProcessor processor;
@@ -1089,6 +1132,8 @@ int main()
     check(overwriteUpdatesStoredBaseline(), "saved baseline survives navigation, host restore and Reset");
     check(invalidBankBaselinePreservesLiveState(), "malformed bank baseline preserves live program and Reset");
     check(longPresetNameRoundTrip(), "round-trip long preset display name through host state");
+    for (const auto rate : { 44100.0, 48000.0, 96000.0 })
+        check(hostTailCoversRetrigger(rate), "host tail covers the retrigger blend and envelope release");
     check(hostTailIncludesDelayedRelease(), "host tail covers the delayed release");
     check(overlappingKeyboardNotes(true, false), "keyboard release preserves the host note");
     check(overlappingKeyboardNotes(false, false), "host release preserves the keyboard note");
