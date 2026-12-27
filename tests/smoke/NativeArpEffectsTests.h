@@ -246,6 +246,37 @@ inline bool independentDelayAndWidth()
     return heard && bypass.left == 0.1f && bypass.right == -0.2f;
 }
 
+inline bool reverbEarlyDiffusion()
+{
+    auto state = fxParameters();
+    state.fx.reverbEnabled = true;
+    state.fx.reverbMix = 1.0f;
+    state.fx.reverbDecay = 0.4f;
+    state.fx.reverbWidth = 1.0f;
+    synth::FxChain chain;
+    chain.prepare(48000.0, 1);
+    // Inspect the first 50 ms after each channel's first wet arrival.
+    int first[] { -1, -1 };
+    int active[] { 0, 0 };
+    for (int sample = 0; sample < 6000; ++sample)
+    {
+        const auto frame = chain.process(sample == 0 ? synth::FxStereoFrame { 1.0f, 1.0f } : synth::FxStereoFrame {}, state);
+        const float channels[] { frame.left, frame.right };
+        for (int channel = 0; channel < 2; ++channel)
+        {
+            if (!std::isfinite(channels[channel]))
+                return false;
+            if (std::abs(channels[channel]) <= 1.0e-5f)
+                continue;
+            if (first[channel] < 0)
+                first[channel] = sample;
+            if (sample < first[channel] + 2400)
+                ++active[channel];
+        }
+    }
+    return active[0] > 1200 && active[1] > 1200;
+}
+
 inline bool reverbPreDelayAndTail()
 {
     auto state = fxParameters();
@@ -406,6 +437,7 @@ inline bool run()
         { "native tied sequence preserves common notes and releases rests", tiedSequenceRetainsNotes },
         { "native arpeggiator step velocity modulation route", stepVelocityRoute },
         { "native independent delay times, wet signal and width", independentDelayAndWidth },
+        { "native reverb early diffusion", reverbEarlyDiffusion },
         { "native reverb predelay, width and tail", reverbPreDelayAndTail },
         { "native compressor attack and release response", compressorAttackAndRelease },
         { "phaser/chorus sync tempo changes preserve phase", effectSyncPreservesPhase },

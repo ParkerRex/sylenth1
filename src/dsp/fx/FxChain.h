@@ -108,7 +108,7 @@ private:
     DelayBuffer chorusSecondRight;
     DelayBuffer reverbPreDelayLeft;
     DelayBuffer reverbPreDelayRight;
-    std::array<DelayBuffer, 4> reverbDiffusers;
+    std::array<DelayBuffer, 8> reverbDiffusers;
     std::array<DelayBuffer, 2> delayDiffusers;
     std::array<Biquad, 4> eqShelves;
     std::array<float, 4> eqSettings { -1.0f, -1.0f, -100.0f, -100.0f };
