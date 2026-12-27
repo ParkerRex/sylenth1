@@ -87,6 +87,36 @@ class ControlTest(unittest.TestCase):
         self.assertTrue(all(not r["ok"] for r in errors))
         self.assertEqual(first, last)
 
+    def test_registry_endpoints_round_trip_through_batch(self):
+        desc, = self.call(command("describe_parameters"))
+        for bound in ("minimum", "maximum"):
+            values = {p["id"]: p[bound] for p in desc["result"] if p["type"] == "float" and p["preset"]}
+            applied, captured = self.call(command("apply_batch", values=values), command("capture_preset"))
+            params = captured["result"]["preset"]["parameters"]
+            restored, = self.call(command("apply_batch", values={key: params[key] for key in values}))
+            self.assertEqual(restored, applied)
+        self.call(command("apply_batch", values={"fx.phaser_feedback": 0.95, "fx.chorus_depth_ms": 0.1}))
+        bad = [batch(1e100), batch(-1e100), command("apply_batch", values={"fx.phaser_feedback": 0.951})]
+        self.assertFalse(any(r["ok"] for r in self.call(*bad, code=2)))
+
+    def test_oversize_recapture_preserves_destination(self):
+        path = "Keep.SynthiaPreset"
+        target = self.root / path
+        captured, = self.call(command("capture_preset"))
+        document = captured["result"]
+        # Capture repeats the display name in the envelope and generated ID.
+        document["preset"]["display_name"] = "P" * 370000
+        original = json.dumps(document).encode()
+        self.assertLess(len(original), 1048576)
+        target.write_bytes(original)
+        loaded, saved, captured, reset = self.call(
+            command("load_preset", path=path), command("save_preset", path=path, overwrite=True),
+            command("capture_preset"), command("init"), options=["--allow-overwrite"], code=2)
+        self.assertTrue(loaded["ok"] and reset["ok"])
+        for result in (saved, captured):
+            self.assertEqual(result["error"]["code"], "limit")
+        self.assertEqual(target.read_bytes(), original)
+
     def test_recall_and_validate(self):
         path = "State.SynthiaPreset"
         capture = command("capture_preset")
@@ -141,6 +171,14 @@ class ControlTest(unittest.TestCase):
         self.assertTrue(any(s != (0, 0) for s in held_audio[7219:]))
         self.assertTrue(all(s == (0, 0) for s in panic_audio[7219:]))
         self.assertEqual(c["result"]["sample_rate"], 44100)
+
+    def test_same_sample_panic_order(self):
+        stop = {**PANIC, "sample": ON["sample"]}
+        self.call(render("stop.wav", events=[ON, stop]), render("start.wav", events=[stop, ON]),
+                  render("note.wav", events=[ON]))
+        self.assertTrue(all(s == (0, 0) for s in self.audio("stop.wav")))
+        self.assertEqual(self.audio("start.wav"), self.audio("note.wav"))
+        self.assertTrue(any(s != (0, 0) for s in self.audio("start.wav")))
 
     def test_event_and_resource_limits(self):
         invalid = [render("x.wav", events=events) for events in (

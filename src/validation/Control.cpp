@@ -7,7 +7,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <iostream>
+#include <limits>
 #include <set>
 #include <sstream>
 
@@ -231,9 +233,14 @@ Json applyBatch(State& state, const Json& values)
         {
             if (!value.is_number())
                 return failure("type", "expected physical number", id);
-            if (value.get<double>() < spec->minimum || value.get<double>() > spec->maximum)
+            // Captured JSON decimals can straddle a float endpoint. Compare
+            // at the registry's precision, just like native preset validation.
+            const double input = value.get<double>();
+            if (!std::isfinite(input) || std::abs(input) > std::numeric_limits<float>::max())
                 return failure("range", "outside parameter range", id);
-            number = value.get<float>();
+            number = static_cast<float>(input);
+            if (number < spec->minimum || number > spec->maximum)
+                return failure("range", "outside parameter range", id);
         }
         auto* parameter = state.getParameter(id);
         changes.push_back({ spec, parameter, parameter->convertTo0to1(number) });
@@ -405,6 +412,8 @@ Json execute(State& state, const Files& files, const std::string& name, const Js
             return failure("state", validation.errors.front());
 
         const auto data = juce::JSON::toString(document, true).toStdString();
+        if (data.size() > maxBytes)
+            return failure("limit", "captured preset exceeds byte limit");
         if (name == "capture_preset")
             return success(parse(data));
         const auto path = args.at("path").get<std::string>();

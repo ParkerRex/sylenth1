@@ -38,7 +38,7 @@ Start with `{"version":1,"op":"capabilities"}` for the product version, preset v
 | --- | --- | --- |
 | `describe_parameters` | None | Registry IDs, names, groups, types, physical bounds, interval, units, choices, defaults, automation and preset flags, current values |
 | `read` | `id` | Current value keyed by ID |
-| `apply_batch` | Nonempty `values` map keyed by ID | Applied values after JUCE interval snapping and float conversion. The whole map must pass before any edit takes effect. Use JSON booleans, exact choice strings and physical numbers. |
+| `apply_batch` | Nonempty `values` map keyed by ID | Applied values after JUCE interval snapping and float conversion. The whole map must pass before any edit takes effect. Use JSON booleans, exact choice strings and physical numbers. Bounds are checked at the registry’s float precision, as in preset loading. |
 | `init` | None | Restore registry defaults |
 | `randomize` | Integer `seed` from 0 to 2147483647 | Replace the patch with a seeded native randomized state |
 | `validate_preset`, `load_preset` | `path` | Validate the [owned preset](PRESET_SCHEMA.md) envelope v1 and payload schema 2. Only load replaces the sound, starting from defaults. |
@@ -72,7 +72,7 @@ Panic belongs in the event array. No live voice survives a render. The seed cont
 
 ## File permissions and cancellation
 
-Without `--root`, no request can read or write files. Choose an existing, private, trusted local directory dedicated to the session. Every tool call has access to eligible files directly in that directory. Avoid shared or network-mounted locations. Paths are relative leaf names of 1–200 ASCII letters, digits, spaces, dots, underscores or hyphens. Leading dots, directory separators, links and nonregular files are rejected. Use exact `.SynthiaPreset` and `.wav` suffixes. Preset inputs are limited to 1 MiB.
+Without `--root`, no request can read or write files. Choose an existing, private, trusted local directory dedicated to the session. Every tool call has access to eligible files directly in that directory. Avoid shared or network-mounted locations. Paths are relative leaf names of 1–200 ASCII letters, digits, spaces, dots, underscores or hyphens. Leading dots, directory separators, links and nonregular files are rejected. Use exact `.SynthiaPreset` and `.wav` suffixes. Preset inputs and serialized captures are limited to 1 MiB each. If the expanded capture exceeds this limit, capture and save return a `limit` error and leave existing files untouched.
 
 For replacement, both launch with `--allow-overwrite` and send `"overwrite":true` on that request. Publication stages a private file in the selected directory and uses a same-directory hard link for exclusive creation or rename for replacement. The filesystem must support these operations. SIGINT or SIGTERM stops processing. An interrupted render before publication leaves the destination alone. Once published, a complete file can survive a lost response. Check before retrying. A hard kill can leave a hidden staging file.
 
