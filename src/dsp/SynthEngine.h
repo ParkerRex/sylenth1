@@ -68,6 +68,7 @@ private:
         std::uint64_t sharedOrder = 0;
     };
 
+    void rememberInputNote(int midiNote, float velocity) noexcept;
     void triggerDirectNoteOn(int midiNote, float velocity) noexcept;
     void triggerDirectNoteOff(int midiNote) noexcept;
     void processArpEvent(const ArpGeneratedEvent& event) noexcept;

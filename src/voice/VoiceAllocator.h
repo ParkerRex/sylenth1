@@ -22,6 +22,9 @@ public:
         std::uint64_t order = 0;
         float velocity = 0.0f;
         int note = -1;
+        // Input priority survives voice rebuilds and chord transposition.
+        std::uint64_t inputOrder = 0;
+        float inputVelocity = 0.0f;
     };
     KeyPriority keyPriority(int note) const noexcept;
     void restoreKeyPriority(KeyPriority key, const SynthParameters& parameters) noexcept;

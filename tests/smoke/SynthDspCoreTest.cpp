@@ -861,6 +861,62 @@ bool testArpDisablePreservesKeyOrder()
     return true;
 }
 
+bool testSharedKeyArpRebuild()
+{
+    for (bool newestReleased : { true, false })
+    {
+        for (int voices : { 0, 1, 2 })
+        {
+            synth::SynthParameters parameters;
+            parameters.voiceMode = synth::VoiceMode::MonoLegato;
+            parameters.chord.enabled = voices > 0;
+            parameters.chord.voiceCount = std::max(1, voices);
+            // The two-voice chords overlap on 67, the last output of input 60.
+            parameters.chord.voices[0] = { true, voices == 2 ? 5 : 7, 0.5f };
+            parameters.chord.voices[1] = { true, 7, 0.5f };
+            for (auto& layer : parameters.layers)
+                layer.ampEnv.releaseMs = 1.0f;
+
+            synth::SynthEngine engine;
+            engine.prepare(48000.0, 128);
+            engine.setParameters(parameters);
+            engine.noteOn(60, 0.5f);
+            const auto first = engine.keyPriority(60);
+            engine.noteOn(62, 0.8f);
+            engine.recoverSharedNote(60, 1.0f);
+            const auto second = engine.keyPriority(60);
+            if (newestReleased)
+                engine.restoreKeyPriority(60, second, first);
+            else
+                engine.restoreKeyPriority(60, first, second);
+
+            parameters.arp.enabled = true;
+            engine.setParameters(parameters);
+            processSamples(engine, 128);
+            parameters.arp.enabled = false;
+            engine.setParameters(parameters);
+            processSamples(engine, 128);
+
+            const auto sounds = [&](int note, float velocity) {
+                const auto held = heldSnapshots(engine);
+                return held.size() == 1 && held.front().midiNote == note + (voices > 0 ? 7 : 0)
+                    && held.front().velocity == velocity * (voices > 0 ? 0.5f : 1.0f);
+            };
+            if (!(newestReleased ? sounds(62, 0.8f) : sounds(60, 1.0f)))
+                return false;
+            engine.noteOff(newestReleased ? 62 : 60);
+            processSamples(engine, 128);
+            if (!(newestReleased ? sounds(60, 0.5f) : sounds(62, 0.8f)))
+                return false;
+            engine.noteOff(newestReleased ? 60 : 62);
+            processSamples(engine, 128);
+            if (engine.getActiveVoiceCount() != 0)
+                return false;
+        }
+    }
+    return true;
+}
+
 bool testArpHoldDisableClearsReleasedInputNotes()
 {
     synth::SynthParameters parameters;
@@ -2165,6 +2221,12 @@ int main()
     if (!testArpDisablePreservesKeyOrder())
     {
         std::cerr << "Leaving arp lost mono key priority.\n";
+        return 1;
+    }
+
+    if (!testSharedKeyArpRebuild())
+    {
+        std::cerr << "Arp rebuild used a released owner's key priority.\n";
         return 1;
     }
 

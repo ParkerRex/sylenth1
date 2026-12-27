@@ -59,15 +59,20 @@ void SynthEngine::reset() noexcept
     fx.reset();
 }
 
+void SynthEngine::rememberInputNote(int midiNote, float velocity) noexcept
+{
+    const auto noteIndex = static_cast<std::size_t>(midiNote);
+    inputHeldNotes[noteIndex] = true;
+    inputHeldVelocities[noteIndex] = std::clamp(velocity, 0.0f, 1.0f);
+    inputHeldOrder[noteIndex] = ++inputOrderCounter;
+}
+
 void SynthEngine::noteOn(int midiNote, float velocity) noexcept
 {
     if (midiNote < 0 || midiNote >= static_cast<int>(inputHeldNotes.size()))
         return;
 
-    const auto noteIndex = static_cast<std::size_t>(midiNote);
-    inputHeldNotes[noteIndex] = true;
-    inputHeldVelocities[noteIndex] = std::clamp(velocity, 0.0f, 1.0f);
-    inputHeldOrder[noteIndex] = ++inputOrderCounter;
+    rememberInputNote(midiNote, velocity);
 
     if (parameters.arp.enabled)
     {
@@ -141,37 +146,53 @@ void SynthEngine::panic() noexcept
 
 VoiceAllocator::KeyPriority SynthEngine::keyPriority(int midiNote) const noexcept
 {
-    if (parameters.voiceMode == VoiceMode::Poly || parameters.arp.enabled
-        || midiNote < 0 || midiNote >= static_cast<int>(directChordInputs.size()))
+    if (midiNote < 0 || midiNote >= static_cast<int>(inputHeldNotes.size()))
         return {};
 
-    const auto& chord = directChordInputs[static_cast<std::size_t>(midiNote)];
-    if (parameters.chord.enabled)
+    const auto index = static_cast<std::size_t>(midiNote);
+    VoiceAllocator::KeyPriority key;
+    if (parameters.voiceMode != VoiceMode::Poly && !parameters.arp.enabled)
     {
-        if (chord.noteCount == 0)
-            return {};
-        midiNote = chord.outputNotes[static_cast<std::size_t>(chord.noteCount - 1)].note;
+        const auto& chord = directChordInputs[index];
+        if (!parameters.chord.enabled)
+            key = voices.keyPriority(midiNote);
+        else if (chord.noteCount > 0)
+            key = voices.keyPriority(chord.outputNotes[static_cast<std::size_t>(chord.noteCount - 1)].note);
     }
-    return voices.keyPriority(midiNote);
+    key.inputOrder = inputHeldOrder[index];
+    key.inputVelocity = inputHeldVelocities[index];
+    return key;
 }
 
 void SynthEngine::restoreKeyPriority(int midiNote, VoiceAllocator::KeyPriority released, VoiceAllocator::KeyPriority remaining) noexcept
 {
-    // A later chord may have claimed the same output through another input.
     const auto current = keyPriority(midiNote);
+    // Rebuilds need the original input velocity and order before chord expansion.
+    if (current.inputOrder != 0 && current.inputOrder == released.inputOrder && remaining.inputOrder != 0)
+    {
+        const auto index = static_cast<std::size_t>(midiNote);
+        inputHeldOrder[index] = remaining.inputOrder;
+        inputHeldVelocities[index] = remaining.inputVelocity;
+    }
+
+    // A later chord may have claimed the same output through another input.
     if (current.order == released.order && current.note == released.note && current.note == remaining.note)
         voices.restoreKeyPriority(remaining, parameters);
 }
 
 void SynthEngine::recoverSharedNote(int midiNote, float velocity) noexcept
 {
-    if (parameters.arp.enabled || midiNote < 0 || midiNote >= static_cast<int>(directChordInputs.size()))
+    if (midiNote < 0 || midiNote >= static_cast<int>(directChordInputs.size()))
+        return;
+
+    rememberInputNote(midiNote, velocity);
+    if (parameters.arp.enabled)
         return;
 
     if (!parameters.chord.enabled)
     {
         if (!hasActiveVoiceForNote(midiNote))
-            noteOn(midiNote, velocity);
+            triggerDirectNoteOn(midiNote, velocity);
         return;
     }
 
@@ -570,7 +591,17 @@ void SynthEngine::triggerDirectNoteOn(int midiNote, float velocity) noexcept
 
         auto& refCount = directChordOutputRefCounts[static_cast<std::size_t>(outputNote.note)];
         if (refCount <= 0 || !hasActiveVoiceForNote(outputNote.note))
+        {
+            // Replaying a newer chord can promote an older chord's output.
+            // Preserve its previous priority for releaseTrackedDirectChordInput.
+            const auto promoted = refCount > 0 && noteIndex == noteCount - 1
+                && parameters.voiceMode != VoiceMode::Poly;
+            if (promoted)
+                inputState.priorPriority = voices.keyPriority(outputNote.note);
             voices.noteOn(outputNote.note, outputNote.velocity, parameters);
+            if (promoted)
+                inputState.sharedOrder = voices.keyPriority(outputNote.note).order;
+        }
         ++refCount;
     }
 }
