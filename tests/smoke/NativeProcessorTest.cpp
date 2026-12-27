@@ -318,6 +318,33 @@ bool sharedMidiMapPreservesOtherInstances()
     return !reopened.getLearnedMidiController(level) && reopened.getLearnedMidiController(octave) == 24;
 }
 
+bool overwriteUpdatesStoredBaseline()
+{
+    SynthAudioProcessor processor;
+    juce::TemporaryFile preset(".SynthiaPreset");
+    const auto file = preset.getFile();
+    juce::String message;
+    constexpr auto octave = "layer.1.osc.1.octave";
+    if (!writeParameter(processor, octave, 1.0f)
+        || !processor.savePresetFile(file, "Baseline", message)
+        || !processor.loadPresetFile(file, message)
+        || !writeParameter(processor, octave, 2.0f)
+        || !processor.savePresetFile(file, "Baseline", message)
+        || processor.getPresetWorkflowSnapshot().dirty
+        || !processor.nextProgram(message) || !processor.previousProgram(message)
+        || processor.getPresetWorkflowSnapshot().dirty)
+        return false;
+
+    juce::MemoryBlock state;
+    processor.getStateInformation(state);
+    file.deleteFile();
+    SynthAudioProcessor restored;
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    return parameterMatches(restored, octave, 2.0f) && !restored.getPresetWorkflowSnapshot().dirty
+        && writeParameter(restored, octave, 3.0f) && restored.resetCurrentPreset(message)
+        && parameterMatches(restored, octave, 2.0f) && !restored.getPresetWorkflowSnapshot().dirty;
+}
+
 bool presetResetPreservesStoredBaseline()
 {
     SynthAudioProcessor source;
@@ -973,6 +1000,7 @@ int main()
     check(rejectedOverwritePreservesPreset(), "rejected overwrite preserves preset bytes and reloadability");
     check(restoreDiscardsOldMappedControllers(), "restore cancels stale CC while accepting fresh input");
     check(sharedMidiMapPreservesOtherInstances(), "MIDI Learn and Forget preserve other instances' mappings");
+    check(overwriteUpdatesStoredBaseline(), "saved baseline survives navigation, host restore and Reset");
     check(longPresetNameRoundTrip(), "round-trip long preset display name through host state");
     check(hostTailIncludesDelayedRelease(), "host tail covers the delayed release");
     check(overlappingKeyboardNotes(true, false), "keyboard release preserves the host note");

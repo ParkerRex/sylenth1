@@ -157,5 +157,6 @@ bool writeCurrentPreset(const juce::AudioProcessorValueTreeState& parameters,
 bool writeCurrentPreset(const juce::AudioProcessorValueTreeState& parameters,
                         const std::filesystem::path& path,
                         const PresetWriteOptions& options,
-                        std::string& error);
+                        std::string& error,
+                        juce::ValueTree* savedState = nullptr);
 } // namespace synth

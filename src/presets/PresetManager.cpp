@@ -1112,6 +1112,35 @@ bool setPresetFavorite(const std::filesystem::path& path,
     return writeFavoritePresetKeys(path, keys, error);
 }
 
+static juce::ValueTree preparePresetPayload(const juce::AudioProcessorValueTreeState& parameters,
+                                             const juce::DynamicObject& object)
+{
+    auto state = juce::ValueTree(parameters.state.getType());
+    resetStateToDefaults(state);
+
+    const auto parameterVar = object.getProperty(juce::Identifier("parameters"));
+    if (parameterVar.isObject())
+    {
+        if (const auto* parameterObject = parameterVar.getDynamicObject())
+        {
+            for (const auto& property : parameterObject->getProperties())
+                applyPresetParameter(state, property.name.toString().toStdString(), property.value);
+        }
+    }
+
+    const auto modSlots = object.getProperty(juce::Identifier("mod_slots"));
+    if (modSlots.isArray())
+    {
+        if (const auto* slots = modSlots.getArray())
+        {
+            for (const auto& slot : *slots)
+                applyModSlotObject(state, slot);
+        }
+    }
+
+    return state;
+}
+
 PresetLoadResult preparePresetState(juce::AudioProcessorValueTreeState& parameters,
                                     const std::filesystem::path& path)
 {
@@ -1132,29 +1161,7 @@ PresetLoadResult preparePresetState(juce::AudioProcessorValueTreeState& paramete
         return result;
     }
 
-    auto state = juce::ValueTree(parameters.state.getType());
-    resetStateToDefaults(state);
-
-    const auto parameterVar = object->getProperty(juce::Identifier("parameters"));
-    if (parameterVar.isObject())
-    {
-        if (const auto* parameterObject = parameterVar.getDynamicObject())
-        {
-            for (const auto& property : parameterObject->getProperties())
-                applyPresetParameter(state, property.name.toString().toStdString(), property.value);
-        }
-    }
-
-    const auto modSlots = object->getProperty(juce::Identifier("mod_slots"));
-    if (modSlots.isArray())
-    {
-        if (const auto* slots = modSlots.getArray())
-        {
-            for (const auto& slot : *slots)
-                applyModSlotObject(state, slot);
-        }
-    }
-
+    auto state = preparePresetPayload(parameters, *object);
     result.loaded = true;
     result.displayName = propertyString(*object, "display_name");
     result.message = "Loaded preset: " + result.displayName;
@@ -1359,7 +1366,8 @@ bool writeCurrentPreset(const juce::AudioProcessorValueTreeState& parameters,
 bool writeCurrentPreset(const juce::AudioProcessorValueTreeState& parameters,
                         const std::filesystem::path& path,
                         const PresetWriteOptions& options,
-                        std::string& error)
+                        std::string& error,
+                        juce::ValueTree* savedState)
 {
     const auto destination = withPresetExtension(path);
     const auto safeName = options.metadata.displayName.empty() ? std::string("User Preset")
@@ -1448,7 +1456,8 @@ bool writeCurrentPreset(const juce::AudioProcessorValueTreeState& parameters,
     envelope->setProperty("preset", juce::var(preset.release()));
 
     const auto presetJson = juce::JSON::toString(juce::var(envelope.release()), true);
-    const auto validation = validatePresetDocument(juce::JSON::parse(presetJson));
+    const auto document = juce::JSON::parse(presetJson);
+    const auto validation = validatePresetDocument(document);
     if (!validation.passed())
     {
         error = "preset did not validate";
@@ -1457,6 +1466,12 @@ bool writeCurrentPreset(const juce::AudioProcessorValueTreeState& parameters,
         return false;
     }
 
-    return writeOwnedStateFile(destination, presetJson, options.mode == PresetWriteMode::OverwriteExisting, error);
+    if (!writeOwnedStateFile(destination, presetJson, options.mode == PresetWriteMode::OverwriteExisting, error))
+        return false;
+
+    // Automation can change during file I/O. Return the sound that actually went to disk.
+    if (savedState != nullptr)
+        *savedState = preparePresetPayload(parameters, *presetPayloadObject(*document.getDynamicObject()));
+    return true;
 }
 } // namespace synth

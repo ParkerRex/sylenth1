@@ -1090,9 +1090,11 @@ bool SynthAudioProcessor::savePresetFile(const juce::File& file,
                                          const synth::PresetWriteOptions& options,
                                          juce::String& message)
 {
+    const juce::ScopedLock operationLock(programLock);
     std::string error;
+    juce::ValueTree savedState;
     const auto saved = synth::writeCurrentPreset(parameters, file.getFullPathName().toStdString(),
-                                                 options, error);
+                                                 options, error, &savedState);
     if (saved)
     {
         const auto metadataName = juce::String(options.metadata.displayName);
@@ -1100,7 +1102,10 @@ bool SynthAudioProcessor::savePresetFile(const juce::File& file,
         const auto presetFile = withPresetFileExtension(file);
         message = "Saved preset: " + presetName;
         setPresetMetadata(presetName, message, presetFile.getFullPathName());
-        setPresetBaselineFingerprint(synth::fingerprintCurrentPresetState(parameters));
+        auto& program = programs[static_cast<std::size_t>(getCurrentProgram())];
+        program.name = programNameForPreset(presetName);
+        program.baseline = savedState;
+        setPresetBaselineFingerprint(synth::fingerprintPresetState(savedState));
         return true;
     }
 
