@@ -34,7 +34,7 @@ class RendererCliTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
         # Keep any accidental writes to the CLI's default locations inside the test.
-        for name in ("presets", "fixtures"):
+        for name in ("presets", "fixtures", "tests"):
             (self.folder / name).symlink_to(ROOT / name, target_is_directory=True)
 
     def invoke(self, *args, status=0):
@@ -115,6 +115,18 @@ class RendererCliTest(unittest.TestCase):
                 self.invoke("--bench", "--bench-preset", preset_id, "--bench-reps", "1",
                             "--bench-seconds", "0.5", "--bench-notes", "A3", "--output", output)
                 self.assertTrue((ROOT / json.loads(output.read_text())["preset"]).samefile(path))
+
+    def test_quoted_report_paths(self):
+        folder = self.folder / 'Set "A" \\ Mix'
+        self.invoke("--suite", "core", "--output-dir", folder)
+        summary = json.loads((folder / "summary.json").read_text())
+        self.assertEqual(summary["output_dir"], str(folder))
+        for item in summary["reports"]:
+            path = Path(item["path"])
+            self.assertEqual(path.parent, folder)
+            json.loads(path.read_text())
+        dry = json.loads((folder / "pluck-core-01-dry.json").read_text())
+        self.assertEqual(Path(dry["artifact_wav"]), folder / "artifacts/pluck-core-01-dry.wav")
 
 
 if __name__ == "__main__":

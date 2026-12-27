@@ -342,11 +342,6 @@ const char* boolString(bool value) noexcept
     return value ? "true" : "false";
 }
 
-std::string genericString(const std::filesystem::path& path)
-{
-    return path.generic_string();
-}
-
 std::string jsonString(const std::string& value)
 {
     std::string escaped;
@@ -364,7 +359,17 @@ std::string jsonString(const std::string& value)
             case '\n': escaped += "\\n"; break;
             case '\r': escaped += "\\r"; break;
             case '\t': escaped += "\\t"; break;
-            default: escaped.push_back(c); break;
+            default:
+                if (static_cast<unsigned char>(c) < 0x20)
+                {
+                    constexpr auto hex = "0123456789abcdef";
+                    escaped += "\\u00";
+                    escaped.push_back(hex[c >> 4]);
+                    escaped.push_back(hex[c & 0x0f]);
+                }
+                else
+                    escaped.push_back(c);
+                break;
         }
     }
 
@@ -374,7 +379,7 @@ std::string jsonString(const std::string& value)
 
 std::string jsonString(const std::filesystem::path& path)
 {
-    return jsonString(genericString(path));
+    return jsonString(path.generic_string());
 }
 
 bool finishArtifact(std::ofstream& out, const std::filesystem::path& path)
@@ -460,7 +465,7 @@ int writePresetReport(const std::filesystem::path& path, const std::filesystem::
     std::ofstream out(path);
     out << "{\n";
     out << "  \"schema_version\": 1,\n";
-    out << "  \"preset_path\": \"" << presetPath.string() << "\",\n";
+    out << "  \"preset_path\": " << jsonString(presetPath) << ",\n";
     out << "  \"preset_count\": " << results.size() << ",\n";
     out << "  \"error_count\": " << errorCount << ",\n";
     out << "  \"warning_count\": " << warningCount << ",\n";
@@ -471,7 +476,7 @@ int writePresetReport(const std::filesystem::path& path, const std::filesystem::
     {
         const auto& result = results[i];
         out << "    {";
-        out << "\"path\": \"" << result.path.string() << "\", ";
+        out << "\"path\": " << jsonString(result.path) << ", ";
         out << "\"passed\": " << (result.passed() ? "true" : "false") << ", ";
         out << "\"error_count\": " << result.errors.size() << ", ";
         out << "\"warning_count\": " << result.warnings.size();
@@ -1842,7 +1847,7 @@ int writeModulationReport(const Options& options)
     out << "{\n";
     out << "  \"schema_version\": 1,\n";
     out << "  \"suite\": \"modulation\",\n";
-    out << "  \"fixture\": \"" << options.fixturePath.string() << "\",\n";
+    out << "  \"fixture\": " << jsonString(options.fixturePath) << ",\n";
     out << "  \"fixture_events\": " << metrics.fixtureEvents << ",\n";
     out << "  \"sample_rate\": " << sampleRate << ",\n";
     out << "  \"ramp_halfway\": " << metrics.rampHalfway << ",\n";
@@ -2236,8 +2241,8 @@ int writeModulationRouteRenderReport(const Options& options)
     out << "{\n";
     out << "  \"schema_version\": 1,\n";
     out << "  \"suite\": \"modulation-route-render\",\n";
-    out << "  \"preset\": \"" << genericString(presetPath) << "\",\n";
-    out << "  \"fixture\": \"" << genericString(options.fixturePath) << "\",\n";
+    out << "  \"preset\": " << jsonString(presetPath) << ",\n";
+    out << "  \"fixture\": " << jsonString(options.fixturePath) << ",\n";
     out << "  \"slot_number\": 8,\n";
     out << "  \"source_id\": \"macro.motion\",\n";
     out << "  \"scaler_id\": \"none\",\n";
@@ -2289,9 +2294,9 @@ bool writePresetRenderReport(const std::filesystem::path& reportPath,
     out << "  \"suite\": \"preset-" << toString(fxMode) << "-render\",\n";
     out << "  \"variant\": \"" << toString(variant) << "\",\n";
     out << "  \"fx_mode\": \"" << toString(fxMode) << "\",\n";
-    out << "  \"preset\": \"" << genericString(presetPath) << "\",\n";
-    out << "  \"fixture\": \"" << genericString(fixturePath) << "\",\n";
-    out << "  \"artifact_wav\": \"" << genericString(wavPath) << "\",\n";
+    out << "  \"preset\": " << jsonString(presetPath) << ",\n";
+    out << "  \"fixture\": " << jsonString(fixturePath) << ",\n";
+    out << "  \"artifact_wav\": " << jsonString(wavPath) << ",\n";
     out << "  \"fixture_events\": " << result.fixtureEvents << ",\n";
     out << "  \"dry\": " << boolString(fxMode == RenderFxMode::Dry) << ",\n";
     out << "  \"wet\": " << boolString(fxMode == RenderFxMode::Wet) << ",\n";
@@ -2704,16 +2709,16 @@ int writeDeterminismReport(const std::filesystem::path& reportPath,
     out << "{\n";
     out << "  \"schema_version\": 1,\n";
     out << "  \"suite\": \"determinism\",\n";
-    out << "  \"preset\": \"" << genericString(presetPath) << "\",\n";
-    out << "  \"fixture\": \"" << genericString(fixturePath) << "\",\n";
+    out << "  \"preset\": " << jsonString(presetPath) << ",\n";
+    out << "  \"fixture\": " << jsonString(fixturePath) << ",\n";
     out << "  \"max_abs_diff\": " << diff.maxAbs << ",\n";
     out << "  \"rms_diff\": " << diff.rms << ",\n";
     out << "  \"peak_delta\": " << diff.peakDelta << ",\n";
     out << "  \"max_abs_tolerance\": " << maxAbsTolerance << ",\n";
     out << "  \"rms_tolerance\": " << rmsTolerance << ",\n";
     out << "  \"peak_tolerance\": " << peakTolerance << ",\n";
-    out << "  \"failure_first_wav\": \"" << genericString(firstFailureWav) << "\",\n";
-    out << "  \"failure_second_wav\": \"" << genericString(secondFailureWav) << "\",\n";
+    out << "  \"failure_first_wav\": " << jsonString(firstFailureWav) << ",\n";
+    out << "  \"failure_second_wav\": " << jsonString(secondFailureWav) << ",\n";
     out << "  \"passed\": " << boolString(passed) << "\n";
     out << "}\n";
 
@@ -2756,10 +2761,10 @@ int writeLfoAblationReport(const std::filesystem::path& reportPath,
     out << "{\n";
     out << "  \"schema_version\": 1,\n";
     out << "  \"suite\": \"lfo-ablation\",\n";
-    out << "  \"preset\": \"" << genericString(presetPath) << "\",\n";
-    out << "  \"fixture\": \"" << genericString(fixturePath) << "\",\n";
-    out << "  \"per_voice_wav\": \"" << genericString(perVoiceWav) << "\",\n";
-    out << "  \"mono_wav\": \"" << genericString(monoWav) << "\",\n";
+    out << "  \"preset\": " << jsonString(presetPath) << ",\n";
+    out << "  \"fixture\": " << jsonString(fixturePath) << ",\n";
+    out << "  \"per_voice_wav\": " << jsonString(perVoiceWav) << ",\n";
+    out << "  \"mono_wav\": " << jsonString(monoWav) << ",\n";
     out << "  \"per_voice_lfo_spread\": " << perVoice.noteLocalLfoSpread << ",\n";
     out << "  \"mono_lfo_spread\": " << mono.noteLocalLfoSpread << ",\n";
     out << "  \"lfo_spread_delta\": " << lfoSpreadDelta << ",\n";
@@ -2792,7 +2797,7 @@ bool writeCoreSummary(const std::filesystem::path& path,
     out << "  \"schema_version\": 1,\n";
     out << "  \"suite\": \"core\",\n";
     out << "  \"format\": \"standalone\",\n";
-    out << "  \"output_dir\": \"" << genericString(outputDir) << "\",\n";
+    out << "  \"output_dir\": " << jsonString(outputDir) << ",\n";
     out << "  \"fixture_id\": \"overlap-pluck\",\n";
     out << "  \"sample_rate\": 48000,\n";
     out << "  \"block_size\": 1,\n";
@@ -2806,7 +2811,7 @@ bool writeCoreSummary(const std::filesystem::path& path,
     {
         const auto& item = items[i];
         out << "    {\"name\": \"" << item.name << "\", ";
-        out << "\"path\": \"" << genericString(item.reportPath) << "\", ";
+        out << "\"path\": " << jsonString(item.reportPath) << ", ";
         out << "\"passed\": " << boolString(item.passed) << "}";
         out << (i + 1 == items.size() ? "\n" : ",\n");
     }
@@ -3093,8 +3098,8 @@ bool writePatchRecreationSummary(const std::filesystem::path& path,
     out << "  \"schema_version\": 1,\n";
     out << "  \"suite\": \"patch-recreation\",\n";
     out << "  \"format\": \"standalone\",\n";
-    out << "  \"output_dir\": \"" << genericString(outputDir) << "\",\n";
-    out << "  \"fixture\": \"" << genericString(fixturePath) << "\",\n";
+    out << "  \"output_dir\": " << jsonString(outputDir) << ",\n";
+    out << "  \"fixture\": " << jsonString(fixturePath) << ",\n";
     out << "  \"fixture_id\": \"overlap-pluck\",\n";
     out << "  \"sample_rate\": 48000,\n";
     out << "  \"block_size\": 1,\n";
@@ -3113,9 +3118,9 @@ bool writePatchRecreationSummary(const std::filesystem::path& path,
         out << "\"display_name\": \"" << item.patch.displayName << "\", ";
         out << "\"category\": \"" << item.patch.category << "\", ";
         out << "\"intent\": \"" << item.patch.intent << "\", ";
-        out << "\"preset\": \"" << genericString(item.presetPath) << "\", ";
-        out << "\"report\": \"" << genericString(item.reportPath) << "\", ";
-        out << "\"artifact_wav\": \"" << genericString(item.wavPath) << "\", ";
+        out << "\"preset\": " << jsonString(item.presetPath) << ", ";
+        out << "\"report\": " << jsonString(item.reportPath) << ", ";
+        out << "\"artifact_wav\": " << jsonString(item.wavPath) << ", ";
         out << "\"fx_mode\": \"" << toString(item.patch.fxMode) << "\", ";
         out << "\"variant\": \"" << toString(item.patch.variant) << "\", ";
         out << "\"peak\": " << item.result.metrics.peak << ", ";
@@ -3321,8 +3326,8 @@ int runPerfBench(const Options& options)
     out << "{\n";
     out << "  \"schema_version\": 1,\n";
     out << "  \"suite\": \"perf-bench\",\n";
-    out << "  \"preset\": \"" << genericString(presetPath) << "\",\n";
-    out << "  \"notes\": \"" << options.benchNotes << "\",\n";
+    out << "  \"preset\": " << jsonString(presetPath) << ",\n";
+    out << "  \"notes\": " << jsonString(options.benchNotes) << ",\n";
     out << "  \"sample_rate\": " << static_cast<int>(sampleRate) << ",\n";
     out << "  \"block_size\": " << blockSize << ",\n";
     out << "  \"set_parameters_per_block\": true,\n";
