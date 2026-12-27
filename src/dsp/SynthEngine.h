@@ -78,8 +78,7 @@ private:
     bool hasActiveVoiceForNote(int midiNote) const noexcept;
     void resetDirectChordTracking() noexcept;
     void resetInputNoteTracking() noexcept;
-    void rebuildArpeggiatorFromInputNotes() noexcept;
-    void triggerDirectNotesFromInputNotes() noexcept;
+    void rebuildHeldInputNotes() noexcept;
     void resetVoicesForHeldInputRebuild() noexcept;
 
     float masterCurrentGain = 1.0f;

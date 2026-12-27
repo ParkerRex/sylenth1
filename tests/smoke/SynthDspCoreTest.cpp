@@ -825,6 +825,42 @@ bool testArpEnableDisableWhileNotesHeld()
     return true;
 }
 
+bool testArpDisablePreservesKeyOrder()
+{
+    for (int first : { 60, 72 })
+    {
+        const auto last = first == 60 ? 72 : 60;
+        synth::SynthParameters parameters;
+        parameters.voiceMode = synth::VoiceMode::MonoLegato;
+        parameters.arp.enabled = true;
+        for (auto& layer : parameters.layers)
+            layer.ampEnv.releaseMs = 1.0f;
+
+        synth::SynthEngine engine;
+        engine.prepare(48000.0, 128);
+        engine.setParameters(parameters);
+        engine.noteOn(first, 0.5f);
+        processSamples(engine, 8);
+        engine.noteOn(last, 1.0f);
+        processSamples(engine, 8);
+
+        parameters.arp.enabled = false;
+        engine.setParameters(parameters);
+        processSamples(engine, 128);
+        if (firstHeldNote(engine) != last || firstHeldVelocity(engine) != 1.0f)
+            return false;
+        engine.noteOff(last);
+        processSamples(engine, 128);
+        if (firstHeldNote(engine) != first || firstHeldVelocity(engine) != 0.5f)
+            return false;
+        engine.noteOff(first);
+        processSamples(engine, 128);
+        if (engine.getActiveVoiceCount() != 0)
+            return false;
+    }
+    return true;
+}
+
 bool testArpHoldDisableClearsReleasedInputNotes()
 {
     synth::SynthParameters parameters;
@@ -2123,6 +2159,12 @@ int main()
     if (!testArpEnableDisableWhileNotesHeld())
     {
         std::cerr << "Arp enable/disable held-note test failed.\n";
+        return 1;
+    }
+
+    if (!testArpDisablePreservesKeyOrder())
+    {
+        std::cerr << "Leaving arp lost mono key priority.\n";
         return 1;
     }
 

@@ -450,35 +450,13 @@ bool SynthEngine::setParameters(const SynthParameters& newParameters) noexcept
     parameters.tempoBpm = std::clamp(finiteOr(parameters.tempoBpm, defaults.tempoBpm), 20.0f, 300.0f);
 
     const auto chordConfigChanged = directChordConfigChanged(priorChord, parameters.chord);
-    if (arpWasEnabled != parameters.arp.enabled)
+    if (arpWasEnabled != parameters.arp.enabled || chordConfigChanged
+        || (parameters.arp.enabled && arpHoldWasEnabled && !parameters.arp.hold))
     {
         arpeggiator.reset();
         resetDirectChordTracking();
         resetVoicesForHeldInputRebuild();
-        if (parameters.arp.enabled)
-            rebuildArpeggiatorFromInputNotes();
-        else
-            triggerDirectNotesFromInputNotes();
-    }
-    else if (chordConfigChanged)
-    {
-        resetDirectChordTracking();
-        resetVoicesForHeldInputRebuild();
-        if (parameters.arp.enabled)
-        {
-            arpeggiator.reset();
-            rebuildArpeggiatorFromInputNotes();
-        }
-        else
-        {
-            triggerDirectNotesFromInputNotes();
-        }
-    }
-    else if (parameters.arp.enabled && arpHoldWasEnabled && !parameters.arp.hold)
-    {
-        arpeggiator.reset();
-        resetVoicesForHeldInputRebuild();
-        rebuildArpeggiatorFromInputNotes();
+        rebuildHeldInputNotes();
     }
 
     voices.syncVoiceLimit(parameters);
@@ -751,7 +729,7 @@ void SynthEngine::resetInputNoteTracking() noexcept
     inputOrderCounter = 0;
 }
 
-void SynthEngine::rebuildArpeggiatorFromInputNotes() noexcept
+void SynthEngine::rebuildHeldInputNotes() noexcept
 {
     std::array<bool, 128> restoredNotes {};
 
@@ -777,17 +755,10 @@ void SynthEngine::rebuildArpeggiatorFromInputNotes() noexcept
 
         const auto noteIndex = static_cast<std::size_t>(nextNote);
         restoredNotes[noteIndex] = true;
-        arpeggiator.noteOn(nextNote, inputHeldVelocities[noteIndex]);
-    }
-}
-
-void SynthEngine::triggerDirectNotesFromInputNotes() noexcept
-{
-    for (int note = 0; note < static_cast<int>(inputHeldNotes.size()); ++note)
-    {
-        const auto noteIndex = static_cast<std::size_t>(note);
-        if (inputHeldNotes[noteIndex])
-            triggerDirectNoteOn(note, inputHeldVelocities[noteIndex]);
+        if (parameters.arp.enabled)
+            arpeggiator.noteOn(nextNote, inputHeldVelocities[noteIndex]);
+        else
+            triggerDirectNoteOn(nextNote, inputHeldVelocities[noteIndex]);
     }
 }
 
