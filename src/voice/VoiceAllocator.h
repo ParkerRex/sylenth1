@@ -25,7 +25,7 @@ public:
     };
     KeyPriority keyPriority(int note) const noexcept;
     void restoreKeyPriority(KeyPriority key, const SynthParameters& parameters) noexcept;
-    void setSustainPedal(bool down) noexcept;
+    void setSustainPedal(bool down, const SynthParameters& parameters) noexcept;
     void allNotesOff() noexcept;
     void panic() noexcept;
     void stopAllWithFade(int fadeSamples) noexcept;
@@ -52,7 +52,7 @@ private:
     float nextRandom() noexcept;
     int findIdleVoice(const std::array<bool, maxVoiceSlots>& excluded) const noexcept;
     int findVoiceToSteal(int maxActiveVoices, const std::array<bool, maxVoiceSlots>& excluded) const noexcept;
-    void releaseSustainedNotes() noexcept;
+    void releaseSustainedNotes(const SynthParameters& parameters) noexcept;
     void enforceVoiceLimit(const SynthParameters& parameters) noexcept;
     bool anyHeldNote() const noexcept;
     int mostRecentHeldNote() const noexcept;

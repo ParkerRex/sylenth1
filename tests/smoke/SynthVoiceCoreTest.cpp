@@ -112,13 +112,13 @@ bool testUnisonAndSustain()
     if (allocator.activeVoiceCount() != 2)
         return false;
 
-    allocator.setSustainPedal(true);
+    allocator.setSustainPedal(true, parameters);
     allocator.noteOff(60);
     allocator.process(48000);
     if (allocator.activeVoiceCount() != 2)
         return false;
 
-    allocator.setSustainPedal(false);
+    allocator.setSustainPedal(false, parameters);
     allocator.process(48000);
     return allocator.activeVoiceCount() == 0;
 }

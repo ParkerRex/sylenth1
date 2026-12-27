@@ -100,7 +100,7 @@ void SynthEngine::noteOff(int midiNote, bool allowArpHold) noexcept
 void SynthEngine::setSustainPedal(bool down) noexcept
 {
     sustainPedalDown = down;
-    voices.setSustainPedal(down);
+    voices.setSustainPedal(down, parameters);
 }
 
 void SynthEngine::setPitchBend(float normalizedBipolar) noexcept
@@ -795,6 +795,6 @@ void SynthEngine::resetVoicesForHeldInputRebuild() noexcept
 {
     voices.stopAllWithFade(64);
     if (sustainPedalDown)
-        voices.setSustainPedal(true);
+        voices.setSustainPedal(true, parameters);
 }
 } // namespace synth

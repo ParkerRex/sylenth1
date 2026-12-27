@@ -206,14 +206,14 @@ void VoiceAllocator::restoreKeyPriority(KeyPriority key, const SynthParameters& 
         retargetActiveNote(key.note, resume, heldVelocities[static_cast<std::size_t>(resume)], parameters);
 }
 
-void VoiceAllocator::setSustainPedal(bool down) noexcept
+void VoiceAllocator::setSustainPedal(bool down, const SynthParameters& parameters) noexcept
 {
     if (sustainPedalDown == down)
         return;
 
     sustainPedalDown = down;
     if (!sustainPedalDown)
-        releaseSustainedNotes();
+        releaseSustainedNotes(parameters);
 }
 
 void VoiceAllocator::allNotesOff() noexcept
@@ -529,8 +529,10 @@ int VoiceAllocator::findVoiceToSteal(int maxActiveVoices, const std::array<bool,
     return -1;
 }
 
-void VoiceAllocator::releaseSustainedNotes() noexcept
+void VoiceAllocator::releaseSustainedNotes(const SynthParameters& parameters) noexcept
 {
+    // A single-pitch voice may have returned to a pedal-only key over a held key.
+    const auto resume = parameters.voiceMode == VoiceMode::Poly ? -1 : mostRecentHeldNote();
     const auto wasSustained = sustainedNotes;
     for (auto& voice : voices)
     {
@@ -541,6 +543,9 @@ void VoiceAllocator::releaseSustainedNotes() noexcept
             && sustainedNotes[static_cast<std::size_t>(note)]
             && !heldNotes[static_cast<std::size_t>(note)])
         {
+            if (resume >= 0 && voice.isHeld()
+                && retargetActiveNote(note, resume, heldVelocities[static_cast<std::size_t>(resume)], parameters))
+                continue;
             voice.noteOff();
         }
     }

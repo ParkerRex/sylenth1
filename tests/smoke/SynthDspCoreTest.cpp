@@ -1104,6 +1104,47 @@ bool testMonoLegatoReleaseResumesHeldNote()
     }
 }
 
+bool testPedalUpRestoresHeldKey()
+{
+    for (auto mode : { synth::VoiceMode::Mono, synth::VoiceMode::MonoLegato, synth::VoiceMode::Unison })
+    {
+        synth::SynthParameters parameters;
+        parameters.voiceMode = mode;
+        parameters.unisonCount = 2;
+        for (auto& layer : parameters.layers)
+            layer.ampEnv = { 0.0f, 0.0f, 1.0f, 1.0f };
+
+        synth::SynthEngine engine;
+        engine.prepare(48000.0, 128);
+        engine.setParameters(parameters);
+        engine.noteOn(60, 0.5f);
+        engine.setSustainPedal(true);
+        for (int note : { 64, 67 })
+        {
+            engine.noteOn(note, 1.0f);
+            processSamples(engine, 8);
+            engine.noteOff(note);
+            processSamples(engine, 8);
+        }
+
+        engine.setSustainPedal(false);
+        const auto stats = engine.process(nullptr, nullptr, 128);
+        const auto expected = mode == synth::VoiceMode::Unison ? 2 : 1;
+        if (stats.activeVoices != expected || stats.peak < 0.0001f
+            || static_cast<int>(heldSnapshots(engine).size()) != expected)
+            return false;
+
+        for (const auto& voice : heldSnapshots(engine))
+            if (voice.midiNote != 60 || voice.velocity != 0.5f)
+                return false;
+
+        engine.noteOff(60);
+        if (engine.process(nullptr, nullptr, 128).activeVoices != 0)
+            return false;
+    }
+    return true;
+}
+
 bool testVoiceModeCapChangeReleasesSurplusVoices()
 {
     {
@@ -2074,6 +2115,12 @@ int main()
     if (!testMonoLegatoReleaseResumesHeldNote())
     {
         std::cerr << "Mono legato release resume test failed.\n";
+        return 1;
+    }
+
+    if (!testPedalUpRestoresHeldKey())
+    {
+        std::cerr << "Pedal-up lost a held key.\n";
         return 1;
     }
 
