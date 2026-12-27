@@ -2084,22 +2084,12 @@ PresetRenderResult renderParameterAudio(synth::SynthParameters parameters,
 
 std::filesystem::path factoryPresetPathForId(const std::string& id)
 {
-    if (id == "init")
-        return "presets/factory/Init/Init.SynthiaPreset";
-    if (id == "pluck-core-01")
-        return "presets/factory/Pluck/PL - Pluck Core 01.SynthiaPreset";
-    if (id == "supersaw-stack-01")
-        return "presets/factory/Lead/LD - Supersaw Stack 01.SynthiaPreset";
-    if (id == "bass-wub-01")
-        return "presets/factory/Bass/BA - Bass Wub 01.SynthiaPreset";
-    if (id == "pad-wide-01")
-        return "presets/factory/Pad/PD - Pad Wide 01.SynthiaPreset";
-    if (id == "arp-motion-01")
-        return "presets/factory/Arp/ARP - Arp Motion 01.SynthiaPreset";
-    if (id == "fx-space-01")
-        return "presets/factory/FX/FX - Space 01.SynthiaPreset";
+    static const auto presets = synth::scanPresetDirectory(synth::factoryPresetDirectory(), true);
+    for (const auto& preset : presets)
+        if (preset.id == id)
+            return preset.path;
 
-    return std::filesystem::path { "presets/factory" } / (id + ".SynthiaPreset");
+    return {};
 }
 
 PresetRenderResult renderPresetAudio(const std::filesystem::path& presetPath,
@@ -3230,6 +3220,11 @@ std::filesystem::path benchPresetPath(const std::string& idOrPath)
 int runPerfBench(const Options& options)
 {
     const auto presetPath = benchPresetPath(options.benchPreset);
+    if (presetPath.empty())
+    {
+        std::cerr << "bench: unknown factory preset ID: " << options.benchPreset << "\n";
+        return 2;
+    }
     synth::SynthParameters parameters;
     std::string error;
     if (!loadPresetParameters(presetPath, parameters, error))

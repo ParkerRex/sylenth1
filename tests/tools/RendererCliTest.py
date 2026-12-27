@@ -105,6 +105,17 @@ class RendererCliTest(unittest.TestCase):
         self.assertTrue(output.is_file(), output)
         self.assertTrue(json.loads(output.read_text())["passed"])
 
+    def test_benchmark_factory_ids(self):
+        presets = sorted(FACTORY.rglob("*.SynthiaPreset"))
+        self.assertTrue(presets)
+        for index, path in enumerate(presets):
+            preset_id = json.loads(path.read_text())["preset"]["id"]
+            with self.subTest(preset_id=preset_id):
+                output = self.folder / f"bench-{index}.json"
+                self.invoke("--bench", "--bench-preset", preset_id, "--bench-reps", "1",
+                            "--bench-seconds", "0.5", "--bench-notes", "A3", "--output", output)
+                self.assertTrue((ROOT / json.loads(output.read_text())["preset"]).samefile(path))
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
