@@ -41,6 +41,7 @@ private:
     EnvelopeSettings settings;
     EnvelopeStage stage = EnvelopeStage::Idle;
     float value = 0.0f;
+    int sustainSamplesRemaining = 0;
     float releaseStart = 0.0f;
     float releaseSamplesElapsed = 0.0f;
     float attackIncrement = 1.0f;

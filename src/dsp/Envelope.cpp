@@ -26,6 +26,9 @@ void Envelope::setSettings(EnvelopeSettings newSettings) noexcept
         return;
     }
 
+    if (stage == EnvelopeStage::Sustain && newSettings.sustain != settings.sustain)
+        sustainSamplesRemaining = static_cast<int>(samplesForMs(3.0f));
+
     const auto previousReleaseSamples = releaseSamples;
     settings = newSettings;
     updateCachedRates();
@@ -37,6 +40,7 @@ void Envelope::setSettings(EnvelopeSettings newSettings) noexcept
 void Envelope::reset() noexcept
 {
     stage = EnvelopeStage::Idle;
+    sustainSamplesRemaining = 0;
     value = 0.0f;
     releaseStart = 0.0f;
     releaseSamplesElapsed = 0.0f;
@@ -44,6 +48,7 @@ void Envelope::reset() noexcept
 
 void Envelope::noteOn() noexcept
 {
+    sustainSamplesRemaining = 0;
     releaseSamplesElapsed = 0.0f;
     stage = settings.attackMs <= 0.0f ? EnvelopeStage::Decay : EnvelopeStage::Attack;
     if (settings.attackMs <= 0.0f)
@@ -92,6 +97,12 @@ float Envelope::process() noexcept
                 stage = EnvelopeStage::Sustain;
             }
         }
+    }
+    else if (stage == EnvelopeStage::Sustain && sustainSamplesRemaining > 0)
+    {
+        value += (settings.sustain - value) / static_cast<float>(sustainSamplesRemaining);
+        if (--sustainSamplesRemaining == 0)
+            value = settings.sustain;
     }
     else if (stage == EnvelopeStage::Release)
     {

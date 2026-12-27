@@ -65,6 +65,38 @@ bool testReleaseAutomation()
     return true;
 }
 
+bool testHeldSustainAutomation()
+{
+    for (int rate : { 44100, 48000, 96000 })
+    {
+        synth::Envelope env;
+        env.prepare(rate);
+        env.setSettings({ 0.0f, 0.0f, 1.0f, 1.0f });
+        env.noteOn();
+        env.process();
+        for (float target : { 0.0f, 1.0f })
+        {
+            env.setSettings({ 0.0f, 0.0f, target, 1.0f });
+            for (int i = 0; i < rate / 100; ++i)
+            {
+                const auto previous = env.getValue();
+                const auto value = env.process();
+                if (std::abs(value - previous) > 0.02f
+                    || std::abs(value - target) > std::abs(previous - target))
+                    return false;
+            }
+            if (env.getStage() != synth::EnvelopeStage::Sustain || env.getValue() != target)
+                return false;
+        }
+        env.noteOff();
+        for (int i = 0; i < rate / 100; ++i)
+            env.process();
+        if (env.isActive() || env.getValue() != 0.0f)
+            return false;
+    }
+    return true;
+}
+
 bool testLfoReset()
 {
     synth::Lfo lfo;
@@ -190,6 +222,12 @@ int main()
     if (!testReleaseAutomation())
     {
         std::cerr << "Release time edit broke envelope continuity.\n";
+        return 1;
+    }
+
+    if (!testHeldSustainAutomation())
+    {
+        std::cerr << "Held envelope ignored sustain automation.\n";
         return 1;
     }
 
