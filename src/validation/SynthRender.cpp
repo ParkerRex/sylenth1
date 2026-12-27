@@ -167,6 +167,7 @@ bool parseSeedList(const std::string& seedList,
 Options parseOptions(int argc, char* argv[])
 {
     Options options;
+    const char* requestedOutput = nullptr;
 
     for (int i = 1; i < argc; ++i)
     {
@@ -215,7 +216,6 @@ Options parseOptions(int argc, char* argv[])
         else if (arg == "--offline-realtime-compare-test")
         {
             options.offlineRealtimeCompareTest = true;
-            options.presetPath = "presets/factory/FX/FX - Space 01.SynthiaPreset";
             options.output = "build/reports/offline-realtime-compare.json";
         }
         else if (arg == "--randomize-test")
@@ -291,7 +291,7 @@ Options parseOptions(int argc, char* argv[])
         }
         else if (arg == "--output" && i + 1 < argc)
         {
-            options.output = argv[++i];
+            requestedOutput = argv[++i];
         }
         else if (arg == "--report" && i + 1 < argc)
         {
@@ -318,6 +318,10 @@ Options parseOptions(int argc, char* argv[])
         }
     }
 
+    if (requestedOutput != nullptr)
+        options.output = requestedOutput;
+    if (options.offlineRealtimeCompareTest && !options.presetRender)
+        options.presetPath = "presets/factory/FX/FX - Space 01.SynthiaPreset";
     return options;
 }
 
