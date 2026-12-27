@@ -87,6 +87,24 @@ class RendererCliTest(unittest.TestCase):
                 comparison = json.loads(output.read_text())
                 self.assertTrue(comparison["both_finite"] and comparison["same_state_equivalent"])
 
+    def test_explicit_options_survive_mode_order(self):
+        mode = "--offline-realtime-compare-test"
+        for preset, status in ((INIT, 0), (self.folder / "missing.SynthiaPreset", 1)):
+            for first in (True, False):
+                with self.subTest(preset=preset, mode_first=first):
+                    output = self.folder / f"compare-{first}-{status}.json"
+                    options = ["--preset", preset, "--output", output]
+                    self.invoke(*([mode, *options] if first else [*options, mode]), status=status)
+                    self.assertTrue(output.is_file(), output)
+                    report = json.loads(output.read_text())
+                    self.assertEqual(report["passed"], status == 0)
+                    if status == 0:
+                        self.assertEqual(Path(report["preset"]), preset)
+        output = self.folder / "registry.json"
+        self.invoke("--output", output, "--list-parameters")
+        self.assertTrue(output.is_file(), output)
+        self.assertTrue(json.loads(output.read_text())["passed"])
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
