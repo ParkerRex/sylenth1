@@ -121,6 +121,28 @@ juce::String programNameForPreset(const juce::String& name)
     return label.isEmpty() ? juce::String("Init") : label;
 }
 
+bool validProgramSound(const juce::ValueTree& state, juce::String& message)
+{
+    if (!state.hasType("SYNTHIA_STATE"))
+    {
+        message = "Invalid program state type";
+        return false;
+    }
+    for (const auto& child : state)
+    {
+        const auto id = child.getProperty("id").toString();
+        const auto* spec = synth::findParameterSpec(id.toStdString());
+        const auto value = synth::parseStateParameterNumber(child.getProperty("value"));
+        if (!child.hasType("PARAM") || spec == nullptr || !value.has_value()
+            || std::abs(synth::clampPhysicalParameterValue(*spec, *value) - *value) > 0.00001f)
+        {
+            message = "Invalid program parameter: " + id;
+            return false;
+        }
+    }
+    return true;
+}
+
 float longestVoiceReleaseMs(const synth::SynthParameters& parameters) noexcept
 {
     auto release = parameters.modEnv.releaseMs;
@@ -1980,29 +2002,16 @@ bool SynthAudioProcessor::restoreProgramBankState(const juce::ValueTree& bank, j
         if (entry.getNumChildren() >= 1)
         {
             const auto state = entry.getChild(0);
-            if (!state.hasType("SYNTHIA_STATE"))
+            const auto baseline = entry.getChild(1);
+            if (!baseline.hasType("BASELINE") || baseline.getNumChildren() != 1)
             {
-                message = "Invalid program state type";
+                message = "Invalid program baseline";
                 return false;
             }
-            for (const auto& child : state)
-                if (child.hasType("PARAM"))
-                    if (const auto* spec = synth::findParameterSpec(child.getProperty("id").toString().toStdString()))
-                    {
-                        const auto value = synth::parseStateParameterNumber(child.getProperty("value"));
-                        if (!value.has_value() || std::abs(synth::clampPhysicalParameterValue(*spec, *value) - *value) > 0.00001f)
-                        {
-                            message = "Invalid program parameter: " + child.getProperty("id").toString();
-                            return false;
-                        }
-                    }
+            if (!validProgramSound(state, message) || !validProgramSound(baseline.getChild(0), message))
+                return false;
             slot.state = synth::mergeParameterStateWithDefaults(parameters, state);
-            slot.state.removeChild(slot.state.getChildWithName("PROGRAM_BANK"), nullptr);
-            const auto baseline = entry.getChildWithName("BASELINE");
-            if (baseline.isValid() && baseline.getNumChildren() == 1 && baseline.getChild(0).hasType("SYNTHIA_STATE"))
-                slot.baseline = synth::mergeParameterStateWithDefaults(parameters, baseline.getChild(0));
-            else
-                slot.baseline = slot.state.createCopy();
+            slot.baseline = synth::mergeParameterStateWithDefaults(parameters, baseline.getChild(0));
         }
     }
     const auto selected = static_cast<int>(bank.getProperty("current_program", 0));

@@ -345,6 +345,36 @@ bool overwriteUpdatesStoredBaseline()
         && parameterMatches(restored, octave, 2.0f) && !restored.getPresetWorkflowSnapshot().dirty;
 }
 
+bool invalidBankBaselinePreservesLiveState()
+{
+    juce::TemporaryFile bank(".SynthiaBank");
+    const auto file = bank.getFile();
+    juce::String message;
+    constexpr auto level = "master.level_db";
+    SynthAudioProcessor processor;
+    if (!processor.selectProgram(123, message) || !writeParameter(processor, level, -18.0f)
+        || !processor.saveProgramBank(file, true, message))
+        return false;
+
+    auto root = juce::JSON::parse(file);
+    const auto xml = juce::parseXML(root.getProperty("program_state_xml", {}).toString());
+    if (xml == nullptr)
+        return false;
+    auto tree = juce::ValueTree::fromXml(*xml);
+    auto baseline = tree.getChild(123).getChildWithName("BASELINE").getChild(0);
+    auto parameter = baseline.getChildWithProperty("id", level);
+    if (!parameter.isValid())
+        return false;
+    parameter.setProperty("value", 999, nullptr);
+    root.getDynamicObject()->setProperty("program_state_xml", tree.toXmlString());
+    if (!file.replaceWithText(juce::JSON::toString(root))
+        || !processor.selectProgram(44, message) || !writeParameter(processor, level, -30.0f))
+        return false;
+    return !processor.loadProgramBank(file, message) && processor.getCurrentProgram() == 44
+        && parameterMatches(processor, level, -30.0f)
+        && processor.resetCurrentPreset(message) && parameterMatches(processor, level, 0.0f);
+}
+
 bool presetResetPreservesStoredBaseline()
 {
     SynthAudioProcessor source;
@@ -1001,6 +1031,7 @@ int main()
     check(restoreDiscardsOldMappedControllers(), "restore cancels stale CC while accepting fresh input");
     check(sharedMidiMapPreservesOtherInstances(), "MIDI Learn and Forget preserve other instances' mappings");
     check(overwriteUpdatesStoredBaseline(), "saved baseline survives navigation, host restore and Reset");
+    check(invalidBankBaselinePreservesLiveState(), "malformed bank baseline preserves live program and Reset");
     check(longPresetNameRoundTrip(), "round-trip long preset display name through host state");
     check(hostTailIncludesDelayedRelease(), "host tail covers the delayed release");
     check(overlappingKeyboardNotes(true, false), "keyboard release preserves the host note");
