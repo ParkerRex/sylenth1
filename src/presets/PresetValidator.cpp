@@ -385,7 +385,14 @@ PresetValidationResult validatePresetFile(const std::filesystem::path& path)
         return result;
     }
 
-    const auto parsed = juce::JSON::parse(file);
+    result = validatePresetDocument(juce::JSON::parse(file));
+    result.path = path;
+    return result;
+}
+
+PresetValidationResult validatePresetDocument(const juce::var& parsed)
+{
+    PresetValidationResult result;
     if (!parsed.isObject())
     {
         result.errors.push_back("preset root must be a JSON object");

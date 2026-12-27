@@ -239,6 +239,27 @@ bool programPersistence()
         && verify(parameterMatches(loaded, "layer.2.amp_env.attack_ms", 500.0f), "loaded bank program values");
 }
 
+bool rejectedOverwritePreservesPreset()
+{
+    SynthAudioProcessor processor;
+    juce::TemporaryFile preset(".SynthiaPreset");
+    const auto file = preset.getFile();
+    juce::String message;
+    if (!writeParameter(processor, "transmod.5.enabled", 1.0f)
+        || !writeParameter(processor, "transmod.5.source", static_cast<float>(synth::ModSource::Velocity))
+        || !writeParameter(processor, "transmod.5.osc_pitch_semitones", 12.0f)
+        || !processor.savePresetFile(file, "Velocity", message)
+        || !processor.loadPresetFile(file, message))
+        return false;
+
+    juce::MemoryBlock original, after;
+    return file.loadFileAsData(original) && writeParameter(processor, "transmod.5.source", 0.0f)
+        && !processor.savePresetFile(file, "Invalid", message)
+        && file.loadFileAsData(after) && after == original
+        && processor.loadPresetFile(file, message)
+        && parameterMatches(processor, "transmod.5.source", static_cast<float>(synth::ModSource::Velocity));
+}
+
 bool presetResetPreservesStoredBaseline()
 {
     SynthAudioProcessor source;
@@ -891,6 +912,7 @@ int main()
     check(sharedNoteAfterSteal(true, ChordFixture::overlapping), "keyboard recovers missing chord output");
     check(recoverKeyboardArpLatch(false), "keyboard all-sound-off preserves host arp pitches");
     check(recoverKeyboardArpLatch(true), "keyboard overflow preserves host arp pitches");
+    check(rejectedOverwritePreservesPreset(), "rejected overwrite preserves preset bytes and reloadability");
     check(longPresetNameRoundTrip(), "round-trip long preset display name through host state");
     check(hostTailIncludesDelayedRelease(), "host tail covers the delayed release");
     check(overlappingKeyboardNotes(true, false), "keyboard release preserves the host note");

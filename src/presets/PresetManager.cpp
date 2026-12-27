@@ -1295,7 +1295,8 @@ PresetLoadResult preparePresetCompareSlotState(juce::AudioProcessorValueTreeStat
 bool writeOwnedStateFile(const std::filesystem::path& path, const juce::String& text, bool overwrite, std::string& error)
 {
     std::error_code directoryError;
-    std::filesystem::create_directories(path.parent_path(), directoryError);
+    if (!path.parent_path().empty())
+        std::filesystem::create_directories(path.parent_path(), directoryError);
     if (directoryError)
     {
         error = directoryError.message();
@@ -1447,32 +1448,15 @@ bool writeCurrentPreset(const juce::AudioProcessorValueTreeState& parameters,
     envelope->setProperty("preset", juce::var(preset.release()));
 
     const auto presetJson = juce::JSON::toString(juce::var(envelope.release()), true);
-    auto wrotePreset = false;
-    if (options.mode == PresetWriteMode::CreateNew)
-    {
-        wrotePreset = writeNewTextFile(destination, presetJson, error);
-    }
-    else
-    {
-        wrotePreset = writeOwnedStateFile(destination, presetJson, true, error);
-        if (!wrotePreset)
-            error = "could not write preset file: " + destination.string();
-    }
-
-    if (!wrotePreset)
-    {
-        return false;
-    }
-
-    const auto validation = validatePresetFile(destination);
+    const auto validation = validatePresetDocument(juce::JSON::parse(presetJson));
     if (!validation.passed())
     {
-        error = "saved preset did not validate";
+        error = "preset did not validate";
         if (!validation.errors.empty())
             error += ": " + validation.errors.front();
         return false;
     }
 
-    return true;
+    return writeOwnedStateFile(destination, presetJson, options.mode == PresetWriteMode::OverwriteExisting, error);
 }
 } // namespace synth
