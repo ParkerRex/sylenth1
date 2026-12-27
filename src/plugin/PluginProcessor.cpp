@@ -1322,7 +1322,28 @@ bool SynthAudioProcessor::assignMidiController(int controllerNumber,
                                                const juce::String& parameterId,
                                                juce::String& message)
 {
-    return assignMidiControllerInternal(controllerNumber, parameterId, message, true);
+    const auto trimmedParameterId = parameterId.trim();
+    const auto parameterIndex = parameterIndexForId(trimmedParameterId);
+    if (!validMidiControllerNumber(controllerNumber))
+    {
+        message = "MIDI CC must be 0-127";
+        setMidiControllerStatus(message);
+        return false;
+    }
+    if (reservedMidiControllerNumber(controllerNumber))
+    {
+        message = "MIDI CC" + juce::String(controllerNumber) + " is reserved";
+        setMidiControllerStatus(message);
+        return false;
+    }
+    if (parameterIndex < 0)
+    {
+        message = "Choose a learnable parameter first";
+        setMidiControllerStatus(message);
+        return false;
+    }
+
+    return updateMidiMap(trimmedParameterId, controllerNumber, message);
 }
 
 bool SynthAudioProcessor::forgetMidiControllerForParameter(const juce::String& parameterId, juce::String& message)
@@ -1334,50 +1355,53 @@ bool SynthAudioProcessor::forgetMidiControllerForParameter(const juce::String& p
         return false;
     }
 
-    std::vector<synth::MidiControllerAssignment> nextAssignments;
-    bool removed = false;
+    return updateMidiMap(trimmedParameterId, std::nullopt, message);
+}
+
+bool SynthAudioProcessor::updateMidiMap(const juce::String& parameterId, std::optional<int> controller,
+                                        juce::String& message)
+{
+    // Serialize threads in one host as well as instances in separate host processes.
+    static juce::CriticalSection mapLock;
+    const juce::ScopedLock guard(mapLock);
+    juce::InterProcessLock processLock("ParkerX.Synthia.MidiControllerMap");
+    if (!processLock.enter(1000))
     {
-        const juce::CriticalSection::ScopedLockType lock(midiControllerLock);
-        nextAssignments = midiControllerAssignments;
+        message = "MIDI map is busy";
+        setMidiControllerStatus(message);
+        return false;
     }
+    const juce::ScopeGuard unlock { [&] { processLock.exit(); } };
 
-    const auto before = nextAssignments.size();
-    nextAssignments.erase(std::remove_if(nextAssignments.begin(),
-                                         nextAssignments.end(),
-                                         [&trimmedParameterId](const auto& assignment) {
-                                             return assignment.parameterId == trimmedParameterId.toStdString();
-                                         }),
-                          nextAssignments.end());
-    removed = nextAssignments.size() != before;
-
-    if (removed)
+    auto assignments = synth::readMidiControllerAssignments(midiMapFile);
+    const auto removed = std::erase_if(assignments, [&](const auto& assignment) {
+        return assignment.parameterId == parameterId.toStdString() || controller == assignment.controllerNumber;
+    });
+    if (controller)
+        assignments.push_back({ *controller, parameterId.toStdString() });
+    else if (removed == 0 && !getLearnedMidiController(parameterId))
     {
-        nextAssignments = synth::normalizeMidiControllerAssignments(std::move(nextAssignments));
-    }
-
-    if (!removed)
-    {
-        message = "No MIDI CC mapping for " + trimmedParameterId;
+        message = "No MIDI CC mapping for " + parameterId;
         setMidiControllerStatus(message);
         return false;
     }
 
+    assignments = synth::normalizeMidiControllerAssignments(std::move(assignments));
     std::string error;
-    if (!synth::writeMidiControllerAssignments(midiMapFile,
-                                               nextAssignments,
-                                               error))
+    // Another instance may already have forgotten this mapping. Refresh locally in that case.
+    if ((controller || removed != 0) && !synth::writeMidiControllerAssignments(midiMapFile, assignments, error))
     {
         message = "MIDI map save failed: " + juce::String(error);
         setMidiControllerStatus(message);
         return false;
     }
-
     {
-        const juce::CriticalSection::ScopedLockType lock(midiControllerLock);
-        midiControllerAssignments = std::move(nextAssignments);
+        const juce::ScopedLock lock(midiControllerLock);
+        midiControllerAssignments = std::move(assignments);
     }
     publishMidiControllerAssignments();
-    message = "Forgot MIDI CC for " + trimmedParameterId;
+    message = controller ? "Mapped CC" + juce::String(*controller) + " to " + parameterId
+                         : "Forgot MIDI CC for " + parameterId;
     setMidiControllerStatus(message);
     return true;
 }
@@ -1544,71 +1568,6 @@ void SynthAudioProcessor::publishMidiControllerAssignments()
     }
 }
 
-bool SynthAudioProcessor::assignMidiControllerInternal(int controllerNumber,
-                                                       const juce::String& parameterId,
-                                                       juce::String& message,
-                                                       bool persist)
-{
-    const auto trimmedParameterId = parameterId.trim();
-    const auto parameterIndex = parameterIndexForId(trimmedParameterId);
-    if (!validMidiControllerNumber(controllerNumber))
-    {
-        message = "MIDI CC must be 0-127";
-        setMidiControllerStatus(message);
-        return false;
-    }
-    if (reservedMidiControllerNumber(controllerNumber))
-    {
-        message = "MIDI CC" + juce::String(controllerNumber) + " is reserved";
-        setMidiControllerStatus(message);
-        return false;
-    }
-    if (parameterIndex < 0)
-    {
-        message = "Choose a learnable parameter first";
-        setMidiControllerStatus(message);
-        return false;
-    }
-
-    std::vector<synth::MidiControllerAssignment> nextAssignments;
-    {
-        const juce::CriticalSection::ScopedLockType lock(midiControllerLock);
-        nextAssignments = midiControllerAssignments;
-    }
-
-    nextAssignments.erase(std::remove_if(nextAssignments.begin(),
-                                         nextAssignments.end(),
-                                         [controllerNumber, &trimmedParameterId](const auto& assignment) {
-                                             return assignment.controllerNumber == controllerNumber
-                                                 || assignment.parameterId == trimmedParameterId.toStdString();
-                                         }),
-                          nextAssignments.end());
-    nextAssignments.push_back({ controllerNumber, trimmedParameterId.toStdString() });
-    nextAssignments = synth::normalizeMidiControllerAssignments(std::move(nextAssignments));
-
-    if (persist)
-    {
-        std::string error;
-        if (!synth::writeMidiControllerAssignments(midiMapFile,
-                                                   nextAssignments,
-                                                   error))
-        {
-            message = "MIDI map save failed: " + juce::String(error);
-            setMidiControllerStatus(message);
-            return false;
-        }
-    }
-
-    {
-        const juce::CriticalSection::ScopedLockType lock(midiControllerLock);
-        midiControllerAssignments = std::move(nextAssignments);
-    }
-    publishMidiControllerAssignments();
-    message = "Mapped CC" + juce::String(controllerNumber) + " to " + trimmedParameterId;
-    setMidiControllerStatus(message);
-    return true;
-}
-
 bool SynthAudioProcessor::applyModulationRouteParameterEdits(
     const std::vector<synth::ModulationRouteParameterEdit>& edits,
     juce::String& message)
@@ -1722,10 +1681,7 @@ void SynthAudioProcessor::applyPendingMidiLearns()
         return;
 
     juce::String message;
-    assignMidiControllerInternal(controllerNumber,
-                                 juce::String(specs[static_cast<std::size_t>(parameterIndex)].id),
-                                 message,
-                                 true);
+    assignMidiController(controllerNumber, juce::String(specs[static_cast<std::size_t>(parameterIndex)].id), message);
 }
 
 void SynthAudioProcessor::discardPendingMappedControllers()

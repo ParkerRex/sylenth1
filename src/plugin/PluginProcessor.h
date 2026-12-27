@@ -433,10 +433,7 @@ private:
     void parameterChanged(const juce::String& parameterId, float newValue) override;
     void loadMidiControllerAssignments();
     void publishMidiControllerAssignments();
-    bool assignMidiControllerInternal(int controllerNumber,
-                                      const juce::String& parameterId,
-                                      juce::String& message,
-                                      bool persist);
+    bool updateMidiMap(const juce::String& parameterId, std::optional<int> controller, juce::String& message);
     bool applyModulationRouteParameterEdits(const std::vector<synth::ModulationRouteParameterEdit>& edits, juce::String& message);
     bool applyPreparedPresetState(const juce::ValueTree& state,
                                   const synth::PresetStateFingerprint& baselineFingerprint,

@@ -295,6 +295,29 @@ bool restoreDiscardsOldMappedControllers()
     return parameterMatches(processor, level, 12.0f) && processor.getPresetWorkflowSnapshot().dirty;
 }
 
+bool sharedMidiMapPreservesOtherInstances()
+{
+    juce::TemporaryFile map(".json");
+    const auto path = map.getFile().getFullPathName().toStdString();
+    SynthAudioProcessor first(path), second(path);
+    juce::String message;
+    constexpr auto level = "master.level_db";
+    constexpr auto octave = "layer.1.osc.1.octave";
+    if (!first.assignMidiController(23, level, message) || !second.assignMidiController(24, octave, message))
+        return false;
+    {
+        SynthAudioProcessor reopened(path);
+        if (reopened.getLearnedMidiController(level) != 23 || reopened.getLearnedMidiController(octave) != 24)
+            return false;
+    }
+    if (!first.forgetMidiControllerForParameter(level, message)
+        || !second.forgetMidiControllerForParameter(level, message)
+        || second.getLearnedMidiController(level) || second.getLearnedMidiController(octave) != 24)
+        return false;
+    SynthAudioProcessor reopened(path);
+    return !reopened.getLearnedMidiController(level) && reopened.getLearnedMidiController(octave) == 24;
+}
+
 bool presetResetPreservesStoredBaseline()
 {
     SynthAudioProcessor source;
@@ -949,6 +972,7 @@ int main()
     check(recoverKeyboardArpLatch(true), "keyboard overflow preserves host arp pitches");
     check(rejectedOverwritePreservesPreset(), "rejected overwrite preserves preset bytes and reloadability");
     check(restoreDiscardsOldMappedControllers(), "restore cancels stale CC while accepting fresh input");
+    check(sharedMidiMapPreservesOtherInstances(), "MIDI Learn and Forget preserve other instances' mappings");
     check(longPresetNameRoundTrip(), "round-trip long preset display name through host state");
     check(hostTailIncludesDelayedRelease(), "host tail covers the delayed release");
     check(overlappingKeyboardNotes(true, false), "keyboard release preserves the host note");
