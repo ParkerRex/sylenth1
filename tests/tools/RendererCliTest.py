@@ -72,6 +72,21 @@ class RendererCliTest(unittest.TestCase):
         self.assertFalse(any(pcm[-4096:]))
         self.assertFalse(any(extended[len(pcm):]))
 
+    def test_note_motion_is_diagnostic(self):
+        single = midi(self.folder / "single.mid", overlap=False)
+        overlap = midi(self.folder / "overlap.mid")
+        mono = self.preset({"voice.mode": "MonoLegato", "lfo.mono": True, "lfo.gate_mode": "Mono"})
+        for preset, fixture, motion in ((INIT, single, False), (mono, overlap, False), (INIT, overlap, True)):
+            with self.subTest(preset=preset, fixture=fixture):
+                report, _ = self.render(preset, fixture, "--dry")
+                self.assertTrue(report["passed"])
+                self.assertEqual(report["note_local_motion_passed"], motion)
+                output = self.folder / "compare.json"
+                self.invoke("--offline-realtime-compare-test", "--preset", preset,
+                            "--fixture", fixture, "--output", output)
+                comparison = json.loads(output.read_text())
+                self.assertTrue(comparison["both_finite"] and comparison["same_state_equivalent"])
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
