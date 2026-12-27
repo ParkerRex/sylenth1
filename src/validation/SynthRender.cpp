@@ -2000,7 +2000,8 @@ PresetRenderResult renderParameterAudio(synth::SynthParameters parameters,
     const auto voiceTailSeconds = std::max({ parameters.layers[0].ampEnv.releaseMs, parameters.layers[1].ampEnv.releaseMs,
                                              parameters.modEnv.releaseMs, parameters.modEnv2.releaseMs })
         * 0.001f;
-    result.postLastEventSeconds = std::max(0.4f, std::max(result.fxTailSeconds, voiceTailSeconds) + 0.1f);
+    // A releasing voice can feed the effects until its last sample.
+    result.postLastEventSeconds = std::max(0.4f, voiceTailSeconds + result.fxTailSeconds + 0.1f);
     result.sampleCount = std::max(static_cast<int>(result.sampleRate * 1.35),
                                   result.lastEventSample
                                       + static_cast<int>(std::ceil(static_cast<double>(result.sampleRate)
