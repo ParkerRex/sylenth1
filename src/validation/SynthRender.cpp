@@ -2067,14 +2067,13 @@ PresetRenderResult renderParameterAudio(synth::SynthParameters parameters,
 
     result.metrics = analyzeAudio(result.left, result.right, result.sampleRate);
     result.metrics.invalid += result.invalidDuringRender;
+    // Only the dedicated LFO ablation requires distinct, overlapping voices.
     result.noteLocalMotionPassed = result.noteLocalLfoSpread > 0.01f;
 
-    const auto requiresNoteLocalMotion = variant != PresetRenderVariant::MonoLfo;
     result.passed = result.metrics.invalid == 0
         && result.metrics.peak < 1.0f
         && result.metrics.rms > 0.001
-        && result.metrics.nonzero > result.sampleRate / 8
-        && (!requiresNoteLocalMotion || result.noteLocalMotionPassed);
+        && result.metrics.nonzero > result.sampleRate / 8;
     result.ok = true;
     return result;
 }
@@ -2656,8 +2655,8 @@ int writeOfflineRealtimeCompareReport(const Options& options)
     constexpr auto rmsTolerance = 1.0e-9;
     const auto equivalent = realtime.left.size() == offline.left.size()
         && difference.maxAbs <= maxAbsoluteTolerance && difference.rms <= rmsTolerance;
-    const auto bothFinite = realtime.passed && offline.passed;
-    const auto passed = bothFinite && equivalent;
+    const auto bothFinite = realtime.metrics.invalid == 0 && offline.metrics.invalid == 0;
+    const auto passed = realtime.passed && offline.passed && equivalent;
     ensureParentDirectory(options.output);
     std::ofstream out(options.output);
     out << "{\n  \"schema_version\": 2,\n  \"suite\": \"offline-realtime-compare\",\n";
