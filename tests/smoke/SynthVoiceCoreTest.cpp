@@ -30,6 +30,41 @@ bool testEnvelope()
     return !env.isActive() && env.getValue() == 0.0f;
 }
 
+bool testReleaseAutomation()
+{
+    for (int rate : { 44100, 48000, 96000 })
+    {
+        synth::Envelope env;
+        env.prepare(rate);
+        env.setSettings({ 0.0f, 0.0f, 1.0f, 1000.0f });
+        env.noteOn();
+        env.process();
+        env.noteOff();
+        for (int i = 0; i < rate * 9 / 10; ++i)
+            env.process();
+        if (std::abs(env.getValue() - 0.1f) > 0.0001f)
+            return false;
+
+        for (float duration : { 10000.0f, 100.0f })
+        {
+            env.setSettings({ 0.0f, 0.0f, 1.0f, duration });
+            const auto before = env.getValue();
+            const auto after = env.process();
+            if (after > before || before - after > 0.001f)
+                return false;
+        }
+        for (int i = 0; i < rate && env.isActive(); ++i)
+        {
+            const auto before = env.getValue();
+            if (env.process() > before)
+                return false;
+        }
+        if (env.isActive() || env.getValue() != 0.0f)
+            return false;
+    }
+    return true;
+}
+
 bool testLfoReset()
 {
     synth::Lfo lfo;
@@ -149,6 +184,12 @@ int main()
     if (!testEnvelope())
     {
         std::cerr << "Envelope test failed.\n";
+        return 1;
+    }
+
+    if (!testReleaseAutomation())
+    {
+        std::cerr << "Release time edit broke envelope continuity.\n";
         return 1;
     }
 

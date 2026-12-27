@@ -26,8 +26,12 @@ void Envelope::setSettings(EnvelopeSettings newSettings) noexcept
         return;
     }
 
+    const auto previousReleaseSamples = releaseSamples;
     settings = newSettings;
     updateCachedRates();
+    // Keep the completed fraction of the release when its duration changes.
+    if (stage == EnvelopeStage::Release && releaseSamples != previousReleaseSamples)
+        releaseSamplesElapsed *= releaseSamples / previousReleaseSamples;
 }
 
 void Envelope::reset() noexcept
