@@ -242,8 +242,14 @@ void FxChain::prepare(double newSampleRate, int newMaxBlockSize)
     chorusSecondRight.prepare(chorusSamples);
     reverbPreDelayLeft.prepare(secondsToSamples(sampleRate, 0.501f));
     reverbPreDelayRight.prepare(secondsToSamples(sampleRate, 0.501f));
+    // Stagger the short all-pass delays to fill the gaps between early comb returns.
+    constexpr std::array<float, 8> diffuserSeconds {
+        0.00113f, 0.00203f, 0.00317f, 0.00473f,
+        0.00131f, 0.00223f, 0.00341f, 0.00497f
+    };
+    static_assert(diffuserSeconds.size() == std::tuple_size_v<decltype(reverbDiffusers)>);
     for (std::size_t i = 0; i < reverbDiffusers.size(); ++i)
-        reverbDiffusers[i].prepare(secondsToSamples(sampleRate, 0.003f + 0.0017f * static_cast<float>(i)));
+        reverbDiffusers[i].prepare(secondsToSamples(sampleRate, diffuserSeconds[i]));
     for (std::size_t i = 0; i < delayDiffusers.size(); ++i)
         delayDiffusers[i].prepare(secondsToSamples(sampleRate, 0.007f + 0.004f * static_cast<float>(i)));
 
@@ -852,7 +858,7 @@ FxStereoFrame FxChain::processReverb(FxStereoFrame input, const FxParameters& pa
     wet.right *= 0.125f;
     for (std::size_t i = 0; i < reverbDiffusers.size(); ++i)
     {
-        auto& value = i < 2 ? wet.left : wet.right;
+        auto& value = i < reverbDiffusers.size() / 2 ? wet.left : wet.right;
         const auto previous = reverbDiffusers[i].readAtWriteHead();
         const auto output = previous - value * 0.5f;
         reverbDiffusers[i].write(value + output * 0.5f);
