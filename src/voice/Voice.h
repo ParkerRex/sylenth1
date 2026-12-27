@@ -106,7 +106,7 @@ private:
                         float velocityGlideValue) const noexcept;
     ModulationSums evaluateTransMod(const SynthParameters& parameters, float lfoValue,
                                     float rampValue, float modEnvValue, float ampEnvValue,
-                                    float effectiveNote, float velocityGlideValue) const noexcept;
+                                    float effectiveNote, float velocityGlideValue) noexcept;
     VoiceState state = VoiceState::Idle;
     int midiNote = -1;
     float velocity = 0.0f;
@@ -138,6 +138,15 @@ private:
     std::array<FilterParameters, layerCount> preparedPartFilters;
     Envelope modEnvelope2;
     Lfo lfo2;
+    struct LayerBalance
+    {
+        float pan = 0.0f;
+        float left = 1.0f;
+        float right = 1.0f;
+        float levelDb = -48.0f;
+        float gain = 0.0f;
+    };
+    std::array<LayerBalance, layerCount> balances {};
     std::array<float, nativeModDestinationCount> nativeModulation {};
     float nativeModEnv2Value = 0.0f;
     float nativeAmpEnv2Value = 0.0f;

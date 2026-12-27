@@ -1,7 +1,9 @@
 #include "Voice.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <functional>
 
 namespace synth
 {
@@ -396,18 +398,6 @@ StereoFrame Voice::renderNative(const SynthParameters& parameters, const LfoFram
     const auto rampValue = ramp.process(parameters.ramp, parameters.tempoBpm);
     lastRampValue = rampValue;
     lastTransModSums = evaluateTransMod(parameters, lfoValue, rampValue, mod, ampValues[0], note, glidedVelocity);
-    nativeModulation.fill(0.0f);
-    for (const auto& slot : parameters.transMod.slots)
-    {
-        if (!slot.enabled || slot.source == ModSource::None) continue;
-        const auto source = evalModSource(parameters, slot.source, lfoValue, rampValue, mod, ampValues[0], note, glidedVelocity);
-        const auto scaler = slot.scaler == ModSource::None ? 1.0f
-                                                           : evalModSource(parameters, slot.scaler, lfoValue, rampValue, mod, ampValues[0], note, glidedVelocity);
-        const auto amount = source * scaler;
-        if (!std::isfinite(amount)) continue;
-        for (std::size_t index = 0; index < nativeModulation.size(); ++index)
-            nativeModulation[index] += amount * slot.nativeDepths[index];
-    }
     const auto keytrack = (note - 60.0f) / 12.0f;
     const auto pitch = keytrack * parameters.direct.oscKeytrackSemitones
         + lfoValue * parameters.direct.oscLfoSemitones + mod * parameters.direct.oscModEnvSemitones
@@ -427,6 +417,8 @@ StereoFrame Voice::renderNative(const SynthParameters& parameters, const LfoFram
             const auto index = partIndex * oscillatorSlotsPerLayer + oscillatorIndex;
             const auto offset = static_cast<std::size_t>(index * 5);
             auto oscillatorParameters = parameters.layers[part].oscillators[static_cast<std::size_t>(oscillatorIndex)];
+            if (oscillatorParameters.voices <= 0)
+                continue;
             oscillatorParameters.level *= decibelsToGain(clampFast(nativeModulation[offset + 1], -24.0f, 24.0f));
             oscillatorParameters.pan = clampFast(oscillatorParameters.pan + nativeModulation[offset + 2], -1.0f, 1.0f);
             oscillatorParameters.detune = clampUnitFast(oscillatorParameters.detune + nativeModulation[offset + 3]);
@@ -455,19 +447,29 @@ StereoFrame Voice::renderNative(const SynthParameters& parameters, const LfoFram
         settings.resonance = clampUnitFast(settings.resonance + nativeModulation[filterOffset + 1]
                                            + destination(NativeModDestination::FilterResonanceAB));
         settings.drive = clampUnitFast(settings.drive + nativeModulation[filterOffset + 2]);
-        for (auto& channel : partFilters[part]) channel.prepareBlock(settings);
         const auto cutoffModulation = cutoff + clampFast(nativeModulation[filterOffset], -136.0f, 136.0f);
-        input.left = partFilters[part][0].processPrepared(input.left, note, settings, cutoffModulation);
-        input.right = partFilters[part][1].processPrepared(input.right, note, settings, cutoffModulation);
+        auto& channels = partFilters[part];
+        channels[0].processStereo(channels[1], input.left, input.right, note, settings, cutoffModulation);
         const auto layerOffset = static_cast<std::size_t>(26 + partIndex * 2);
         const auto levelDb = layer.levelDb + clampFast(nativeModulation[layerOffset], -24.0f, 24.0f)
             + lastTransModSums.ampLevelDb;
-        const auto gain = ampValues[part] * (0.35f + 0.65f * glidedVelocity)
-            * (levelDb <= -48.0f ? 0.0f : decibelsToGain(levelDb));
+        auto& balance = balances[part];
+        if (!std::equal_to<float> {}(levelDb, balance.levelDb))
+        {
+            balance.gain = levelDb <= -48.0f ? 0.0f : decibelsToGain(levelDb);
+            balance.levelDb = levelDb;
+        }
+        const auto gain = ampValues[part] * (0.35f + 0.65f * glidedVelocity) * balance.gain;
         const auto pan = clampFast(layer.pan + nativeModulation[layerOffset + 1] + lastTransModSums.pan, -1.0f, 1.0f);
         // A stereo balance preserves the independently rendered channels at center.
-        output.left += input.left * gain * (pan >= 1.0f ? 0.0f : (pan > 0.0f ? std::cos(pan * halfPi) : 1.0f));
-        output.right += input.right * gain * (pan <= -1.0f ? 0.0f : (pan < 0.0f ? std::cos(-pan * halfPi) : 1.0f));
+        if (!std::equal_to<float> {}(pan, balance.pan))
+        {
+            balance.left = pan >= 1.0f ? 0.0f : (pan > 0.0f ? std::cos(pan * halfPi) : 1.0f);
+            balance.right = pan <= -1.0f ? 0.0f : (pan < 0.0f ? std::cos(-pan * halfPi) : 1.0f);
+            balance.pan = pan;
+        }
+        output.left += input.left * gain * balance.left;
+        output.right += input.right * gain * balance.right;
     }
     output.phaserCenterOffsetHz = clampFast(destination(NativeModDestination::PhaserCenterFrequency), -20000.0f, 20000.0f);
     output.left = sanitize(output.left);
@@ -612,10 +614,17 @@ float Voice::evalModSource(const SynthParameters& parameters, ModSource source, 
 
 Voice::ModulationSums Voice::evaluateTransMod(const SynthParameters& parameters, float lfoValue,
                                               float rampValue, float modEnvValue, float ampEnvValue,
-                                              float effectiveNote, float velocityGlideValue) const noexcept
+                                              float effectiveNote, float velocityGlideValue) noexcept
 {
+    // The LFOs have consumed the previous frame. Reuse each new source
+    // and scaler for both the common destinations and the native matrix.
+    nativeModulation.fill(0.0f);
+    const auto accumulateNative = [this](const TransModSlotParameters& slot, float amount) {
+        for (std::size_t index = 0; index < nativeModulation.size(); ++index)
+            nativeModulation[index] += amount * slot.nativeDepths[index];
+    };
     ModulationSums sums;
-    auto accumulateSlot = [&sums, &parameters, lfoValue, rampValue, modEnvValue, ampEnvValue, effectiveNote,
+    auto accumulateSlot = [&sums, &accumulateNative, &parameters, lfoValue, rampValue, modEnvValue, ampEnvValue, effectiveNote,
                            velocityGlideValue, this](const TransModSlotParameters& slot) noexcept {
         if (!slot.enabled || slot.source == ModSource::None)
             return;
@@ -630,6 +639,7 @@ Voice::ModulationSums Voice::evaluateTransMod(const SynthParameters& parameters,
         if (!std::isfinite(amount))
             return;
 
+        accumulateNative(slot, amount);
         sums.oscPitchSemitones += amount * clampFast(slot.oscPitchSemitones, -48.0f, 48.0f);
         sums.pulseWidth += amount * clampFast(slot.pulseWidth, -1.0f, 1.0f);
         sums.filterCutoffSemitones += amount
@@ -657,6 +667,14 @@ Voice::ModulationSums Voice::evaluateTransMod(const SynthParameters& parameters,
             if (!std::isfinite(amount))
                 continue;
 
+            // Preserve slot order. Destinations with zero depth cannot add signal.
+            auto mask = parameters.transMod.destinationMasks[static_cast<std::size_t>(slotIndex)];
+            while (mask != 0)
+            {
+                const auto index = static_cast<std::size_t>(std::countr_zero(mask));
+                nativeModulation[index] += amount * slot.nativeDepths[index];
+                mask &= mask - 1;
+            }
             sums.oscPitchSemitones += amount * slot.oscPitchSemitones;
             sums.pulseWidth += amount * slot.pulseWidth;
             sums.filterCutoffSemitones += amount * (slot.filterCutoffSemitones + slot.depth * 72.0f);

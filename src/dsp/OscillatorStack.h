@@ -62,6 +62,9 @@ private:
     bool cachedBaseFrequencyValid = false;
     std::array<float, maxStackCount> nativePanLeft {};
     std::array<float, maxStackCount> nativePanRight {};
+    bool nativePitchValid = false;
+    float nativePitch = 0.0f;
+    float nativeBaseIncrement = 0.0f;
     int cachedNativePanCount = -1;
     float cachedNativePan = 0.0f;
     float cachedNativeStereo = 0.0f;

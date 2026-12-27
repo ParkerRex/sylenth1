@@ -347,6 +347,11 @@ void VoiceAllocator::advanceIdleModulators(int numSamples, const SynthParameters
 
 StereoFrame VoiceAllocator::renderSample(const SynthParameters& parameters) noexcept
 {
+    return renderFrame(parameters, true);
+}
+
+StereoFrame VoiceAllocator::renderFrame(const SynthParameters& parameters, bool configureLfos) noexcept
+{
     const auto useMonoLfo = parameters.lfo.free || parameters.lfo.mono
         || parameters.lfo.gateMode == LfoGateMode::Mono
         || parameters.lfo.gateMode == LfoGateMode::Song;
@@ -356,13 +361,13 @@ StereoFrame VoiceAllocator::renderSample(const SynthParameters& parameters) noex
                               || parameters.lfo2.gateMode == LfoGateMode::Mono || parameters.lfo2.gateMode == LfoGateMode::Song);
     if (useMonoLfo2)
     {
-        syncSecondMonoLfoConfig(parameters);
+        if (configureLfos) syncSecondMonoLfoConfig(parameters);
         monoValue2.value = monoLfo2.process();
         monoValue2.phase = monoLfo2.getPhase();
     }
     if (useMonoLfo)
     {
-        syncMonoLfoConfig(parameters);
+        if (configureLfos) syncMonoLfoConfig(parameters);
         monoValue.value = monoLfo.process();
         monoValue.phase = monoLfo.getPhase();
     }
@@ -428,7 +433,19 @@ void VoiceAllocator::renderBlock(const SynthParameters& parameters, float* outLe
 
     for (int index = 0; index < numSamples; ++index)
     {
-        const auto frame = renderSample(parameters);
+        // No note events occur inside a renderBlock. Preserve free-running LFO
+        // phase through silence and keep processing effect tails downstream.
+        if (activeVoiceSlotCount == 0)
+        {
+            advanceIdleModulators(numSamples - index, parameters);
+            std::fill(outLeft + index, outLeft + numSamples, 0.0f);
+            std::fill(outRight + index, outRight + numSamples, 0.0f);
+            if (phaserCenterOffsetsHz != nullptr)
+                std::fill(phaserCenterOffsetsHz + index, phaserCenterOffsetsHz + numSamples, 0.0f);
+            return;
+        }
+        // Settings and step tables are constant until the next event boundary.
+        const auto frame = renderFrame(parameters, index == 0);
         outLeft[index] = frame.left;
         outRight[index] = frame.right;
         if (phaserCenterOffsetsHz != nullptr) phaserCenterOffsetsHz[index] = frame.phaserCenterOffsetHz;

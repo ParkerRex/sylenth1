@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace synth
 {
@@ -69,6 +70,7 @@ void OscillatorStack::prepare(double newSampleRate) noexcept
 {
     sampleRate = std::isfinite(newSampleRate) && newSampleRate > 0.0 ? newSampleRate : 44100.0;
     cachedBaseFrequencyValid = false;
+    nativePitchValid = false;
     reset(0.0f);
 }
 
@@ -113,7 +115,13 @@ OscillatorStack::StereoSample OscillatorStack::renderNative(float midiNote,
     const auto rate = static_cast<float>(sampleRate);
     const auto note = midiNote + static_cast<float>(parameters.octave * 12 + parameters.note)
         + parameters.fineCents * 0.01f + pitchModSemitones;
-    const auto frequency = clampFast(midiNoteToHz(note), 1.0f, rate * 0.45f);
+    // Cache only the conversion. Every detuned voice still advances at audio rate.
+    if (!nativePitchValid || !std::equal_to<float> {}(nativePitch, note))
+    {
+        nativePitch = note;
+        nativePitchValid = std::isfinite(note);
+        nativeBaseIncrement = clampFast(midiNoteToHz(note), 1.0f, rate * 0.45f) / rate;
+    }
     const auto detune = clampUnitFast(parameters.detune);
     updateDetuneRatios(count, detune);
     const auto gain = 0.7f * clampFast(parameters.level, 0.0f, 4.0f) * inverseSqrtForCount(count);
@@ -139,7 +147,7 @@ OscillatorStack::StereoSample OscillatorStack::renderNative(float midiNote,
     {
         auto& storedPhase = phases[static_cast<std::size_t>(index)];
         auto phase = phaseOffset == 0.0f ? storedPhase : wrapUnit(storedPhase + phaseOffset);
-        const auto increment = clampFast(frequency / rate * detuneRatios[static_cast<std::size_t>(index)],
+        const auto increment = clampFast(nativeBaseIncrement * detuneRatios[static_cast<std::size_t>(index)],
                                          1.0f / rate, 0.45f);
         const auto triangle = [increment](float position) noexcept {
             const auto correction = [increment](float value) noexcept {
