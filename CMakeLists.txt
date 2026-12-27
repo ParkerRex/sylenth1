@@ -183,12 +183,24 @@ target_link_libraries(SynthiaPlugin
 
 juce_generate_juce_header(SynthiaPlugin)
 
+# Strict JSON framing for the offline renderer only. Accept a local source
+# checkout via FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON for offline builds.
+include(FetchContent)
+FetchContent_Declare(nlohmann_json
+    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+    URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(nlohmann_json)
+
 add_executable(SynthiaRender
+    src/validation/Control.cpp
+    src/validation/ControlFiles.cpp
     ${SYNTHIA_COMMON_SOURCES}
     src/validation/SynthRender.cpp)
 
 target_link_libraries(SynthiaRender
     PRIVATE
+        nlohmann_json::nlohmann_json
         juce::juce_core
         juce::juce_audio_basics
         juce::juce_audio_processors
@@ -315,6 +327,12 @@ if(SYNTHIA_ENABLE_TESTS)
 
     add_test(NAME SynthiaDspCoreTest COMMAND SynthiaDspCoreTest)
     set_tests_properties(SynthiaDspCoreTest PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME SynthiaAgentControl
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/AgentControlTest.py" $<TARGET_FILE:SynthiaRender>)
+        set_tests_properties(SynthiaAgentControl PROPERTIES TIMEOUT 120)
+    endif()
 
     add_test(NAME SynthiaRenderCoreSuite
         COMMAND SynthiaRender --suite core --output-dir "${CMAKE_CURRENT_BINARY_DIR}/reports/ctest-core")

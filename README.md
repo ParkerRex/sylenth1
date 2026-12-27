@@ -34,6 +34,8 @@ These describe the implemented target surfaces. Refer to validation evidence bef
 
 ## Build and validate
 
+For local CLI or MCP control, see [SynthiaRender control v1](docs/AGENT_CONTROL.md). The guide includes a renderer-only build, offline dependency options and a single-note example. Configuration also fetches nlohmann/json 3.12.0 for the renderer.
+
 ```sh
 cmake -S . -B build -DSYNTHIA_ENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --config Debug -j 6

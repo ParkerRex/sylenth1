@@ -167,6 +167,14 @@ Python's standard library.
 
 ## Native Validation Commands
 
+### Local control
+
+Follow the [renderer-only build and example](AGENT_CONTROL.md). Run `python3 tests/tools/AgentControlTest.py build/SynthiaRender -v` or select `SynthiaAgentControl` in CTest. The test launches both stdio entry points from a temporary directory. It checks registry discovery, rejected batches, preset recall, a −12 dB gain change, identical PCM across repeats and two block sizes, sample-offset panic, note release, sustain, resource limits, exclusive writes and interruption. The MCP fixture compares structured results and WAV bytes with the CLI.
+
+A clean arm64 renderer build on macOS 27.2.1 with Apple Clang 21.0.0, CMake 4.4.5, JUCE 8.0.18-security and nlohmann/json 3.12.0 passed these checks. This evidence covers offline control only. Linux, Windows and live DAW behavior remain unverified for this change.
+
+### Native suites
+
 Browser/Wasm, AI generation and conversational editing are deferred. The current
 acceptance contract is `SPEC.md` and `CLASSIC_PARITY.md`. Original-product fidelity,
 local behavior, current host execution and distribution proof remain separate.

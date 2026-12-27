@@ -13,6 +13,7 @@ This directory holds implementation-facing documentation for synthia. `../SPEC.m
 
 ## Engineering Docs
 
+- [AGENT_CONTROL.md](AGENT_CONTROL.md) covers local CLI and MCP sessions, parameter discovery, sample timelines and file permissions.
 - `CLASSIC_PARITY.md`: current native classic release scope, reference policy, control coverage, and proof gaps.
 - `exec-plans/active/2026-10-09-complete-classic-native-rebuild.md`: active implementation and release qualification plan.
 - `ARCHITECTURE.md`: component model, planned code layout, realtime boundaries.

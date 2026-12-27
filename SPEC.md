@@ -42,6 +42,8 @@ The classic reference defines the primary user experience. Modern modulation hal
 
 ## 3. Parameter and Control Contract
 
+Offline local control in SynthiaRender MUST share the registry, owned preset schema and DSP with native validation. CLI and stdio MCP sessions MUST validate complete edits and ordered sample timelines before applying them, bound work and file access, and require explicit permission to overwrite. These sessions own their state and have no connection to a running plugin or host.
+
 - Each public parameter MUST have one precise purpose, a stable current identifier, type, range, default, choices, display conversion, and host automation behavior.
 - Public controls MUST affect the native sound path or a documented local operation. Serialized no-op parameters from the old scaffold MUST NOT remain as apparent instrument controls.
 - Parameter IDs MUST NOT encode UI coordinates. After public release, IDs MUST not be reused for different meanings.
