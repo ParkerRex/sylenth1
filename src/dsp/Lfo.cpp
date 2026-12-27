@@ -69,8 +69,9 @@ void Lfo::resetPhase() noexcept
 
 void Lfo::setNormalizedPhase(float normalizedPhase) noexcept
 {
+    const auto previousPhase = phase;
     phase = std::isfinite(normalizedPhase) ? normalizedPhase - std::floor(normalizedPhase) : 0.0f;
-    value = valueForPhase(phase);
+    updateValue(previousPhase);
 }
 
 float Lfo::process() noexcept
@@ -80,19 +81,19 @@ float Lfo::process() noexcept
     if (phase >= 1.0f)
         phase -= std::floor(phase);
 
-    if (shape == LfoShape::SampleHold && phase < previousPhase)
-    {
-        randomState = randomState * 1664525u + 1013904223u;
-        heldRandom = (static_cast<float>((randomState >> 8) & 0x00ffffffu) / 8388607.5f) - 1.0f;
-    }
+    updateValue(previousPhase);
+    return value;
+}
 
-    if (shape == LfoShape::Noise)
+void Lfo::updateValue(float previousPhase) noexcept
+{
+    // Free-running voices receive their effective phase from the shared clock.
+    if (shape == LfoShape::Noise || (shape == LfoShape::SampleHold && phase < previousPhase))
     {
         randomState = randomState * 1664525u + 1013904223u;
         heldRandom = (static_cast<float>((randomState >> 8) & 0x00ffffffu) / 8388607.5f) - 1.0f;
     }
     value = valueForPhase(phase);
-    return value;
 }
 
 float Lfo::valueForPhase(float phaseValue) noexcept

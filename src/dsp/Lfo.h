@@ -37,6 +37,7 @@ public:
     float getPhase() const noexcept { return phase; }
 
 private:
+    void updateValue(float previousPhase) noexcept;
     float valueForPhase(float phaseValue) noexcept;
     void updatePhaseIncrement() noexcept;
 

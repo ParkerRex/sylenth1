@@ -1356,6 +1356,56 @@ bool testDirectAndTransModRoutes()
         && std::abs(snapshot.transModPan - 0.2f) < 0.01f;
 }
 
+bool testFreeSampleHoldRateModulation()
+{
+    for (bool second : { false, true })
+    {
+        synth::SynthParameters parameters;
+        auto& lfo = second ? parameters.lfo2 : parameters.lfo;
+        lfo.free = true;
+        lfo.shape = synth::LfoShapeChoice::SampleHold;
+        lfo.rateHz = 8.0f;
+        auto& pitch = parameters.transMod.slots[second ? 3 : 2];
+        pitch.enabled = true;
+        pitch.source = second ? synth::ModSource::Lfo2 : synth::ModSource::Lfo;
+        pitch.oscPitchSemitones = 12.0f;
+        auto& rate = parameters.transMod.slots[4];
+        rate.enabled = true;
+        rate.source = synth::ModSource::Velocity;
+        const auto target = second ? synth::NativeModDestination::Lfo2Rate : synth::NativeModDestination::Lfo1Rate;
+        rate.nativeDepths[static_cast<std::size_t>(target)] = 2.0f;
+
+        synth::SynthEngine routed, dry;
+        routed.prepare(48000.0, 96);
+        dry.prepare(48000.0, 96);
+        routed.setParameters(parameters);
+        pitch.oscPitchSemitones = 0.0f;
+        dry.setParameters(parameters);
+        routed.noteOn(60, 1.0f);
+        dry.noteOn(60, 1.0f);
+
+        // 950 ms at 10 Hz spans nine wraps, away from a cycle boundary.
+        auto previous = 0.0f;
+        auto changes = 0;
+        auto difference = 0.0f;
+        for (int block = 0; block < 475; ++block)
+        {
+            float wetAudio[96], dryAudio[96];
+            routed.process(wetAudio, nullptr, 96);
+            dry.process(dryAudio, nullptr, 96);
+            for (int i = 0; i < 96; ++i)
+                difference = std::max(difference, std::abs(wetAudio[i] - dryAudio[i]));
+            const auto current = firstActiveSnapshot(routed).transModOscPitchSemitones;
+            if (std::abs(current - previous) > 0.0001f)
+                ++changes;
+            previous = current;
+        }
+        if (changes != 9 || difference < 0.001f)
+            return false;
+    }
+    return true;
+}
+
 bool testStepLfoTracksStepTable()
 {
     synth::SynthParameters parameters;
@@ -2145,6 +2195,12 @@ int main()
     if (!testDirectAndTransModRoutes())
     {
         std::cerr << "Direct/TransMod route test failed.\n";
+        return 1;
+    }
+
+    if (!testFreeSampleHoldRateModulation())
+    {
+        std::cerr << "Free SampleHold ignored its modulated rate.\n";
         return 1;
     }
 
