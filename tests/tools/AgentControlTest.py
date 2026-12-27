@@ -182,6 +182,48 @@ class ControlTest(unittest.TestCase):
         self.audio("race.wav")
         self.assertEqual(list(self.root.iterdir()), [self.root / "race.wav"])
 
+    def test_mcp_uses_cli_contract(self):
+        def rpc(i, method, **params):
+            return {"jsonrpc": "2.0", "id": i, "method": method, "params": params}
+
+        edits = [command("capabilities"), batch(-9), batch(-6, z_unknown=1), command("read", id=LEVEL),
+                 render("same.wav"), command("capture_preset")]
+        cli = self.call(*edits, code=2)
+        expected = (self.root / "same.wav").read_bytes()
+        (self.root / "same.wav").unlink()
+        messages = [
+            "bad-json",
+            rpc(0, "tools/list"),
+            rpc(1, "initialize", protocolVersion="2025-11-25", capabilities={},
+                clientInfo={"name": "control-test", "version": "1"}),
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            rpc(2, "ping"),
+            rpc(3, "tools/list"),
+            rpc(4, "tools/call", name="unknown"),
+            {"jsonrpc": "2.0", "method": "tools/call",
+             "params": {"name": "render", "arguments": render("ignored.wav")}},
+        ]
+        for i, edit in enumerate(edits, 5):
+            messages.append(rpc(str(i), "tools/call", name=edit.pop("op"), arguments=edit))
+        proc = subprocess.run([RENDERER, "--mcp", "--root", self.root], text=True,
+                              input=lines(messages), capture_output=True, cwd=self.root, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        bad, early, init, ping, listing, unknown, *calls = map(json.loads, proc.stdout.splitlines())
+        self.assertEqual(bad["error"]["code"], -32700)
+        self.assertIn("error", early)
+        self.assertEqual(init["result"]["protocolVersion"], "2025-11-25")
+        self.assertEqual(ping["result"], {})
+        self.assertEqual(listing["result"]["tools"], cli[0]["result"]["tools"])
+        self.assertEqual(unknown["error"]["code"], -32602)
+        self.assertEqual(len(calls), len(cli))
+        for i, (expected_reply, rpc_reply) in enumerate(zip(cli, calls), 5):
+            self.assertEqual(rpc_reply["id"], str(i))
+            self.assertEqual(rpc_reply["result"]["structuredContent"], expected_reply)
+            self.assertEqual(rpc_reply["result"]["isError"], not expected_reply["ok"])
+            self.assertEqual(json.loads(rpc_reply["result"]["content"][0]["text"]), expected_reply)
+        self.assertFalse((self.root / "ignored.wav").exists())
+        self.assertEqual((self.root / "same.wav").read_bytes(), expected)
+
     def test_interrupt(self):
         target = self.root / "old.wav"
         target.write_bytes(b"keep")

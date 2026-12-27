@@ -301,6 +301,7 @@ Options parseOptions(int argc, char* argv[])
         else if (arg == "--help" || arg == "-h")
         {
             std::cout << "Usage:\n";
+            std::cout << "  SynthiaRender --mcp [--root DIRECTORY] [--allow-overwrite]  (local stdio)\n";
             std::cout << "  SynthiaRender --control [--root DIRECTORY] [--allow-overwrite]  (JSON lines on stdin)\n";
             std::cout << "  SynthiaRender --smoke --output <path>\n";
             std::cout << "  SynthiaRender --list-parameters --output <path>\n";
@@ -3387,7 +3388,7 @@ int main(int argc, char* argv[])
 try
 {
     const juce::ScopedJuceInitialiser_GUI juceInitialiser;
-    if (argc > 1 && std::string_view(argv[1]) == "--control")
+    if (argc > 1 && (std::string_view(argv[1]) == "--control" || std::string_view(argv[1]) == "--mcp"))
     {
         RenderParameterOwner owner;
         return synth::control::run(argc, argv, owner.parameters);

@@ -440,6 +440,68 @@ Json execute(State& state, const Files& files, const std::string& name, const Js
     return success({ { "name", prepared.displayName } });
 }
 
+Json rpcError(const Json& id, int code, const std::string& message)
+{
+    return { { "jsonrpc", "2.0" }, { "id", id }, { "error", { { "code", code }, { "message", message } } } };
+}
+
+enum class Phase { initial, negotiated, ready };
+
+Json mcp(State& state, const Files& files, Phase& phase, const Json& request)
+{
+    if (request.is_null())
+        return rpcError(nullptr, -32700, "Invalid JSON");
+    if (!request.contains("jsonrpc") || request.at("jsonrpc") != "2.0"
+        || !request.contains("method") || !request.at("method").is_string())
+        return rpcError(nullptr, -32600, "Invalid request");
+
+    const auto& method = request.at("method");
+    if (!request.contains("id"))
+    {
+        if (method == "notifications/initialized" && phase == Phase::negotiated)
+            phase = Phase::ready;
+        return nullptr; // Notifications never execute tools or receive replies.
+    }
+    const auto& id = request.at("id");
+    if (!id.is_string() && !id.is_number_integer())
+        return rpcError(nullptr, -32600, "Expected a string or integer id");
+    const auto params = request.value("params", Json::object());
+    if (!params.is_object())
+        return rpcError(id, -32602, "Expected object params");
+
+    Json result = Json::object();
+    if (method == "initialize" && phase == Phase::initial)
+    {
+        if (!params.contains("protocolVersion") || !params.at("protocolVersion").is_string())
+            return rpcError(id, -32602, "Expected protocolVersion");
+        const auto version = params.at("protocolVersion") == "2025-06-18" ? "2025-06-18" : "2025-11-25";
+        result = { { "protocolVersion", version }, { "capabilities", { { "tools", Json::object() } } },
+                   { "serverInfo", { { "name", "SynthiaRender" }, { "version", SYNTHIA_PROJECT_VERSION } } } };
+        phase = Phase::negotiated;
+    }
+    else if (method == "ping")
+        result = Json::object();
+    else if (phase != Phase::ready)
+        return rpcError(id, -32002, "Initialize the session first");
+    else if (method == "tools/list")
+        result["tools"] = operations();
+    else if (method == "tools/call")
+    {
+        if (!params.contains("name") || !params.at("name").is_string())
+            return rpcError(id, -32602, "Expected a tool name");
+        const auto name = params.at("name").get<std::string>();
+        const auto reply = execute(state, files, name, params.value("arguments", Json::object()));
+        if (reply.contains("error") && reply.at("error").at("code") == "operation")
+            return rpcError(id, -32602, "Unknown tool");
+        result["isError"] = !reply.at("ok").get<bool>();
+        result["structuredContent"] = reply;
+        result["content"] = Json::array({ { { "type", "text" }, { "text", reply.dump() } } });
+    }
+    else
+        return rpcError(id, -32601, "Method not found");
+    return { { "jsonrpc", "2.0" }, { "id", id }, { "result", result } };
+}
+
 void signalStop(int)
 {
     interrupted = 1;
@@ -456,19 +518,27 @@ int report(const Json& response)
 
 int run(int argc, char* argv[], State& state)
 {
+    const bool server = std::string_view(argv[1]) == "--mcp";
+    Phase phase = Phase::initial;
     Files files;
+    auto startupError = [server](const Json& error) {
+        if (!server)
+            return report(error);
+        std::cerr << error.dump() << std::endl;
+        return 2;
+    };
     for (int i = 2; i < argc; ++i)
     {
         const std::string_view option(argv[i]);
         if (option == "--root" && !files.enabled() && i + 1 < argc)
         {
             if (!files.select(argv[++i]))
-                return report(failure("io", "cannot open --root directory"));
+                return startupError(failure("io", "cannot open --root directory"));
         }
         else if (option == "--allow-overwrite")
             files.allowOverwrite = true;
         else
-            return report(failure("usage", "expected [--root DIRECTORY] [--allow-overwrite]"));
+            return startupError(failure("usage", "expected [--root DIRECTORY] [--allow-overwrite]"));
     }
 #if JUCE_MAC || JUCE_LINUX
     struct sigaction handler {};
@@ -490,12 +560,24 @@ int run(int argc, char* argv[], State& state)
         while (std::cin.get(c) && c != '\n' && !interrupted)
         {
             if (line.size() == maxBytes)
-                return report(failure("limit", "request exceeds byte limit"));
+            {
+                if (!server)
+                    return report(failure("limit", "request exceeds byte limit"));
+                std::cout << rpcError(nullptr, -32600, "Request exceeds byte limit").dump() << std::endl;
+                return 2;
+            }
             line.push_back(c);
         }
         if (interrupted || (!std::cin && line.empty()))
             break;
         auto request = parse(line);
+        if (server)
+        {
+            auto reply = mcp(state, files, phase, request);
+            if (!reply.is_null())
+                std::cout << reply.dump() << std::endl;
+            continue;
+        }
         Json response;
         if (!request.contains("op") || !request.at("op").is_string())
             response = failure("invalid_request", "expected a JSON object with op");
@@ -511,7 +593,8 @@ int run(int argc, char* argv[], State& state)
     }
     if (interrupted)
     {
-        report(failure("interrupted", "session interrupted"));
+        if (!server)
+            report(failure("interrupted", "session interrupted"));
         return 130;
     }
     return status;
