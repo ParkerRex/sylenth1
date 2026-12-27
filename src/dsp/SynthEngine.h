@@ -64,8 +64,6 @@ private:
         bool active = false;
         int noteCount = 0;
         std::array<DirectChordOutputNote, chordVoiceCount> outputNotes {};
-        VoiceAllocator::KeyPriority priorPriority;
-        std::uint64_t sharedOrder = 0;
     };
 
     void rememberInputNote(int midiNote, float velocity) noexcept;
@@ -75,6 +73,7 @@ private:
     int buildDirectChordOutputNotes(int midiNote,
                                     float velocity,
                                     std::array<DirectChordOutputNote, chordVoiceCount>& outputNotes) const noexcept;
+    void restoreChordOutputPriority(int outputNote) noexcept;
     bool releaseTrackedDirectChordInput(int midiNote) noexcept;
     bool hasActiveVoiceForNote(int midiNote) const noexcept;
     void resetDirectChordTracking() noexcept;

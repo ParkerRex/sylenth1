@@ -14,7 +14,7 @@ public:
     explicit VoiceAllocator(int maxVoices = 32);
 
     void prepare(double sampleRate);
-    int noteOn(int midiNote, float velocity, const SynthParameters& parameters) noexcept;
+    int noteOn(int midiNote, float velocity, const SynthParameters& parameters, std::uint64_t directOrder = 0) noexcept;
     void noteOff(int midiNote) noexcept;
     void noteOff(int midiNote, const SynthParameters& parameters) noexcept;
     struct KeyPriority
@@ -22,12 +22,9 @@ public:
         std::uint64_t order = 0;
         float velocity = 0.0f;
         int note = -1;
-        // Input priority survives voice rebuilds and chord transposition.
-        std::uint64_t inputOrder = 0;
-        float inputVelocity = 0.0f;
     };
-    KeyPriority keyPriority(int note) const noexcept;
-    void restoreKeyPriority(KeyPriority key, const SynthParameters& parameters) noexcept;
+    void restoreKeyPriority(KeyPriority key) noexcept;
+    void resumeMostRecentKey(const SynthParameters& parameters) noexcept;
     void setSustainPedal(bool down, const SynthParameters& parameters) noexcept;
     void allNotesOff() noexcept;
     void panic() noexcept;

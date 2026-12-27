@@ -88,7 +88,7 @@ void VoiceAllocator::prepare(double sampleRate)
     }
 }
 
-int VoiceAllocator::noteOn(int midiNote, float velocity, const SynthParameters& parameters) noexcept
+int VoiceAllocator::noteOn(int midiNote, float velocity, const SynthParameters& parameters, std::uint64_t directOrder) noexcept
 {
     if (midiNote < 0 || midiNote >= static_cast<int>(heldNotes.size()))
         return -1;
@@ -97,7 +97,7 @@ int VoiceAllocator::noteOn(int midiNote, float velocity, const SynthParameters& 
     const auto safeVelocity = std::isfinite(velocity) ? std::clamp(velocity, 0.0f, 1.0f) : 0.0f;
     heldNotes[static_cast<std::size_t>(midiNote)] = true;
     heldVelocities[static_cast<std::size_t>(midiNote)] = safeVelocity;
-    heldOrder[static_cast<std::size_t>(midiNote)] = ++noteOrderCounter;
+    heldOrder[static_cast<std::size_t>(midiNote)] = directOrder != 0 ? directOrder : ++noteOrderCounter;
     sustainedNotes[static_cast<std::size_t>(midiNote)] = false;
 
     enforceVoiceLimit(parameters);
@@ -183,27 +183,34 @@ void VoiceAllocator::noteOff(int midiNote, const SynthParameters& parameters) no
     }
 }
 
-VoiceAllocator::KeyPriority VoiceAllocator::keyPriority(int note) const noexcept
+void VoiceAllocator::restoreKeyPriority(KeyPriority key) noexcept
 {
-    if (note < 0 || note >= static_cast<int>(heldNotes.size()))
-        return {};
-    const auto index = static_cast<std::size_t>(note);
-    return heldNotes[index] ? KeyPriority { heldOrder[index], heldVelocities[index], note } : KeyPriority {};
-}
-
-void VoiceAllocator::restoreKeyPriority(KeyPriority key, const SynthParameters& parameters) noexcept
-{
-    if (key.order == 0 || keyPriority(key.note).order <= key.order)
+    const auto index = static_cast<std::size_t>(key.note);
+    if (key.order == 0 || index >= heldNotes.size() || !heldNotes[index])
         return;
 
-    // The older owner is still down. Restore its original place in the stack
-    // before choosing a fallback, even when a third note currently sounds.
-    const auto index = static_cast<std::size_t>(key.note);
     heldOrder[index] = key.order;
     heldVelocities[index] = key.velocity;
+    for (auto& voice : voices)
+        if (voice.isHeld() && voice.getMidiNote() == key.note)
+            voice.setHeldVelocity(key.velocity);
+}
+
+void VoiceAllocator::resumeMostRecentKey(const SynthParameters& parameters) noexcept
+{
+    if (parameters.voiceMode == VoiceMode::Poly)
+        return;
+
     const auto resume = mostRecentResumeNote(sustainPedalDown);
-    if (resume >= 0 && resume != key.note)
-        retargetActiveNote(key.note, resume, heldVelocities[static_cast<std::size_t>(resume)], parameters);
+    if (resume < 0)
+        return;
+
+    for (const auto& voice : voices)
+        if (voice.isHeld() && voice.getMidiNote() != resume)
+        {
+            retargetActiveNote(voice.getMidiNote(), resume, heldVelocities[static_cast<std::size_t>(resume)], parameters);
+            return;
+        }
 }
 
 void VoiceAllocator::setSustainPedal(bool down, const SynthParameters& parameters) noexcept

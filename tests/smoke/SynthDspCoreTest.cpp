@@ -863,57 +863,94 @@ bool testArpDisablePreservesKeyOrder()
 
 bool testSharedKeyArpRebuild()
 {
-    for (bool newestReleased : { true, false })
-    {
-        for (int voices : { 0, 1, 2 })
+    // The processor passes the same two owner snapshots in either source order.
+    enum class Phase { before, during, after };
+    const auto check = [](synth::VoiceMode mode, int voices, Phase press, Phase release, bool newestReleased) {
+        synth::SynthParameters parameters;
+        parameters.voiceMode = mode;
+        parameters.chord.enabled = voices > 0;
+        parameters.chord.voiceCount = std::max(1, voices);
+        // The two-voice chords overlap on 67, the last output of input 60.
+        parameters.chord.voices[0] = { true, voices == 2 ? 5 : 7, 0.5f };
+        parameters.chord.voices[1] = { true, 7, 0.5f };
+        for (auto& layer : parameters.layers)
+            layer.ampEnv.releaseMs = 1.0f;
+
+        synth::SynthEngine engine;
+        engine.prepare(48000.0, 128);
+        engine.setParameters(parameters);
+        engine.noteOn(60, 0.5f);
+        const auto first = engine.keyPriority(60);
+        engine.noteOn(62, 0.8f);
+        synth::VoiceAllocator::KeyPriority second;
+        for (auto phase : { Phase::before, Phase::during, Phase::after })
         {
-            synth::SynthParameters parameters;
-            parameters.voiceMode = synth::VoiceMode::MonoLegato;
-            parameters.chord.enabled = voices > 0;
-            parameters.chord.voiceCount = std::max(1, voices);
-            // The two-voice chords overlap on 67, the last output of input 60.
-            parameters.chord.voices[0] = { true, voices == 2 ? 5 : 7, 0.5f };
-            parameters.chord.voices[1] = { true, 7, 0.5f };
-            for (auto& layer : parameters.layers)
-                layer.ampEnv.releaseMs = 1.0f;
-
-            synth::SynthEngine engine;
-            engine.prepare(48000.0, 128);
-            engine.setParameters(parameters);
-            engine.noteOn(60, 0.5f);
-            const auto first = engine.keyPriority(60);
-            engine.noteOn(62, 0.8f);
-            engine.recoverSharedNote(60, 1.0f);
-            const auto second = engine.keyPriority(60);
-            if (newestReleased)
-                engine.restoreKeyPriority(60, second, first);
-            else
-                engine.restoreKeyPriority(60, first, second);
-
-            parameters.arp.enabled = true;
+            parameters.arp.enabled = phase == Phase::during;
             engine.setParameters(parameters);
             processSamples(engine, 128);
-            parameters.arp.enabled = false;
-            engine.setParameters(parameters);
-            processSamples(engine, 128);
+            if (phase == press)
+            {
+                engine.recoverSharedNote(60, 1.0f);
+                second = engine.keyPriority(60);
+                processSamples(engine, 128);
+            }
+            if (phase == release)
+            {
+                if (newestReleased)
+                    engine.restoreKeyPriority(60, second, first);
+                else
+                    engine.restoreKeyPriority(60, first, second);
+                processSamples(engine, 128);
+            }
+        }
 
-            const auto sounds = [&](int note, float velocity) {
-                const auto held = heldSnapshots(engine);
-                return held.size() == 1 && held.front().midiNote == note + (voices > 0 ? 7 : 0)
-                    && held.front().velocity == velocity * (voices > 0 ? 0.5f : 1.0f);
-            };
-            if (!(newestReleased ? sounds(62, 0.8f) : sounds(60, 1.0f)))
-                return false;
-            engine.noteOff(newestReleased ? 62 : 60);
-            processSamples(engine, 128);
-            if (!(newestReleased ? sounds(60, 0.5f) : sounds(62, 0.8f)))
-                return false;
-            engine.noteOff(newestReleased ? 60 : 62);
-            processSamples(engine, 128);
-            if (engine.getActiveVoiceCount() != 0)
+        const auto sounds = [&](int note, float velocity) {
+            for (const auto& held : heldSnapshots(engine))
+                if (held.midiNote == note && held.velocity == velocity)
+                    return true;
+            return false;
+        };
+        const auto scale = voices > 0 ? 0.5f : 1.0f;
+        const auto offset = voices > 0 ? 7 : 0;
+        const auto survivingVelocity = newestReleased ? 0.5f : 1.0f;
+        const auto poly = mode == synth::VoiceMode::Poly;
+        if (poly)
+        {
+            if (heldSnapshots(engine).size() != (voices == 2 ? 3u : 2u)
+                || !sounds(60 + (voices == 2 ? 5 : offset), survivingVelocity * scale)
+                || !sounds(62 + offset, 0.8f * scale)
+                || (voices == 2 && !sounds(67, (newestReleased ? 0.5f : 0.8f) * scale)))
                 return false;
         }
-    }
+        else if (heldSnapshots(engine).size() != 1
+                 || !sounds((newestReleased ? 62 : 60) + offset, (newestReleased ? 0.8f : 1.0f) * scale))
+            return false;
+
+        engine.noteOff(newestReleased ? 62 : 60);
+        processSamples(engine, 128);
+        const auto fallback = newestReleased ? 60 : 62;
+        const auto velocity = (newestReleased ? 0.5f : 0.8f) * scale;
+        if (heldSnapshots(engine).size() != (poly && voices == 2 ? 2u : 1u)
+            || !sounds(fallback + offset, velocity)
+            || (poly && voices == 2 && !sounds(fallback + 5, velocity)))
+            return false;
+        engine.noteOff(fallback);
+        processSamples(engine, 128);
+        return engine.getActiveVoiceCount() == 0;
+    };
+
+    for (auto mode : { synth::VoiceMode::MonoLegato, synth::VoiceMode::Mono, synth::VoiceMode::Unison, synth::VoiceMode::Poly })
+        for (int voices : { 0, 1, 2 })
+            for (auto press : { Phase::during, Phase::before, Phase::after })
+                for (auto release : { Phase::after, Phase::during, Phase::before })
+                    for (bool newest : { true, false })
+                        if (release >= press && !check(mode, voices, press, release, newest))
+                        {
+                            std::cerr << "Shared key: mode " << static_cast<int>(mode) << ", chord voices " << voices
+                                      << ", press " << static_cast<int>(press) << ", release " << static_cast<int>(release)
+                                      << ", newest released " << newest << "\n";
+                            return false;
+                        }
     return true;
 }
 

@@ -76,6 +76,7 @@ public:
     StereoFrame renderSample(const SynthParameters& parameters, const LfoFrame* monoLfoValue = nullptr,
                              const LfoFrame* monoLfo2Value = nullptr) noexcept;
     bool isActive() const noexcept { return state != VoiceState::Idle; }
+    void setHeldVelocity(float value) noexcept { velocity = clampUnit(value); }
     bool isHeld() const noexcept { return state == VoiceState::Held; }
     bool isStopFading() const noexcept { return stopFadeSamples > 0 && stopFadeTotalSamples > 0; }
     int getMidiNote() const noexcept { return midiNote; }
