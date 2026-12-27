@@ -1,0 +1,81 @@
+"""Run with python3 tests/tools/RendererCliTest.py --renderer ./build/SynthiaRender."""
+import argparse
+import json
+import struct
+import subprocess
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FACTORY = ROOT / "presets/factory"
+INIT = FACTORY / "Init/Init.SynthiaPreset"
+
+
+def midi(path, *, overlap=True, extend=False):
+    # 480 ticks/quarter at the default 120 BPM. Release C4 at exactly 500 ms.
+    track = bytes.fromhex("00 90 3c 59")
+    if overlap:
+        track += bytes.fromhex("78 90 43 59 81 70 80 43 00 78 80 3c 00")
+    else:
+        track += bytes.fromhex("83 60 80 3c 00")
+    if extend:
+        # An unused controller advances the render horizon by one second.
+        track += bytes.fromhex("87 40 b0 0b 7f")
+    track += bytes.fromhex("00 ff 2f 00")
+    path.write_bytes(struct.pack(">4sIHHH4sI", b"MThd", 6, 0, 1, 480, b"MTrk", len(track)) + track)
+    return path
+
+
+class RendererCliTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        # Keep any accidental writes to the CLI's default locations inside the test.
+        for name in ("presets", "fixtures"):
+            (self.folder / name).symlink_to(ROOT / name, target_is_directory=True)
+
+    def invoke(self, *args, status=0):
+        result = subprocess.run([self.renderer, *args], cwd=self.folder, text=True, capture_output=True)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+
+    def preset(self, parameters):
+        data = json.loads(INIT.read_text())
+        data["preset"]["parameters"].update(parameters)
+        path = self.folder / "test.SynthiaPreset"
+        path.write_text(json.dumps(data))
+        return path
+
+    def render(self, preset, fixture, mode):
+        wav = self.folder / "render.wav"
+        report = self.folder / "render.json"
+        self.invoke("--preset", preset, "--fixture", fixture, mode, "--output", wav, "--report", report)
+        with wave.open(str(wav), "rb") as reader:
+            pcm = reader.readframes(reader.getnframes())
+        return json.loads(report.read_text()), pcm
+
+    def test_delayed_release(self):
+        preset = self.preset({
+            "master.level_db": -10, "layer.1.amp_env.release_ms": 1000,
+            "global.sync": False, "fx.delay_enabled": True, "fx.delay_mix": 1,
+            "fx.delay_feedback": 0, "fx.delay_time_left_ms": 1000, "fx.delay_time_right_ms": 1000,
+        })
+        report, pcm = self.render(preset, midi(self.folder / "notes.mid"), "--wet")
+        _, extended = self.render(preset, midi(self.folder / "long.mid", extend=True), "--wet")
+        self.assertGreater(len(extended), len(pcm))
+        self.assertEqual(pcm, extended[:len(pcm)])
+        # Stereo PCM16. The old 1.1 s post-release cutoff lost most of the echo.
+        frame = report["last_event_sample"] + int(1.2 * report["sample_rate"])
+        self.assertTrue(any(pcm[frame * 4:]))
+        self.assertFalse(any(pcm[-4096:]))
+        self.assertFalse(any(extended[len(pcm):]))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--renderer", required=True, type=Path)
+    args, remaining = parser.parse_known_args()
+    RendererCliTest.renderer = args.renderer.resolve()
+    unittest.main(argv=[__file__, *remaining], verbosity=2)
