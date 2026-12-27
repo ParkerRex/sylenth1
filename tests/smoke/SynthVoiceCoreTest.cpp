@@ -113,6 +113,58 @@ bool testLfoReset()
     return std::abs(lfo.getValue() - first) < 0.0001f;
 }
 
+bool testBassRetrigger()
+{
+    for (int rate : { 44100, 48000, 96000 })
+    {
+        synth::SynthParameters parameters;
+        parameters.layers[0].oscillators[0].waveform = synth::OscillatorSlotWaveform::Sine;
+        parameters.layers[0].ampEnv.attackMs = 100.0f;
+        parameters.layers[0].ampEnv.sustain = 1.0f;
+        parameters.layers[1].mute = true;
+        synth::Voice voice;
+        voice.prepare(rate);
+        voice.noteOn(28, 1.0f, 0.0f, 0, 1, parameters, false, true);
+        auto previous = voice.renderSample(parameters);
+        for (int i = 0; i < rate / 4; ++i)
+        {
+            previous = voice.renderSample(parameters);
+            if (i > rate / 8 && std::abs(previous.left) > 0.18f)
+                break;
+        }
+        if (std::abs(previous.left) < 0.18f)
+            return false;
+        // A note-off and the next attack share a sample in a monophonic bass line.
+        voice.noteOff();
+        voice.noteOn(40, 0.6f, 0.0f, 0, 1, parameters, false, true);
+        float peak = 0.0f;
+        for (int i = 0; i < rate / 100; ++i)
+        {
+            const auto next = voice.renderSample(parameters);
+            if (!std::isfinite(next.left) || !std::isfinite(next.right)
+                || std::abs(next.left - previous.left) > 0.02f
+                || std::abs(next.right - previous.right) > 0.02f)
+                return false;
+            if (i > rate / 300 && std::abs(next.left) > peak)
+                peak = std::abs(next.left);
+            previous = next;
+        }
+        if (peak < 0.05f)
+            return false;
+
+        // A hard stop must discard an unfinished transition.
+        voice.noteOn(28, 1.0f, 0.0f, 0, 1, parameters, false, true);
+        voice.renderSample(parameters);
+        voice.stopWithFade(4);
+        for (int i = 0; i < 4; ++i)
+            voice.renderSample(parameters);
+        const auto silent = voice.renderSample(parameters);
+        if (voice.isActive() || silent.left != 0.0f || silent.right != 0.0f)
+            return false;
+    }
+    return true;
+}
+
 bool testAllocator()
 {
     synth::VoiceAllocator allocator(4);
@@ -234,6 +286,12 @@ int main()
     if (!testLfoReset())
     {
         std::cerr << "LFO reset test failed.\n";
+        return 1;
+    }
+
+    if (!testBassRetrigger())
+    {
+        std::cerr << "Discontinuous or silent bass retrigger.\n";
         return 1;
     }
 
