@@ -39,6 +39,8 @@ Source-owned DSP implements documented control behavior. Matching original algor
 
 ## Realtime boundary
 
+[Control v1](AGENT_CONTROL.md) runs entirely in SynthiaRender. One serial stdin loop owns the renderer parameter tree and dispatches CLI and MCP requests through the same operation table. Preset parsing, edit validation and timeline preparation finish before DSP processing. Each job snapshots that tree with the existing renderer mapping, prepares an isolated engine and splits blocks at event samples. Only the offline process encodes and publishes output. No messages enter plugin queues or audio callbacks.
+
 The audio callback may consume bounded MIDI, atomically published values, preallocated voice/effect state, and lock-free diagnostic/UI feeds. It must not allocate, wait on locks, parse JSON, access files, log synchronously, or rebuild the editor.
 
 Heavy preparation happens before processing. Hot DSP operations and logical resets are covered by the repository fitness checker; narrowly permitted operations must state their bounded behavior. Large unsupported MIDI messages must be rejected before constructing allocating JUCE message objects.
