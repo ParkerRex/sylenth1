@@ -423,11 +423,12 @@ void SynthAudioProcessor::handleMappedController(int controllerNumber, int contr
         learnedMidiControllerNumber.store(controllerNumber, std::memory_order_release);
     }
 
-    const auto parameterIndex = midiControllerParameterIndices[controllerIndex].load(std::memory_order_relaxed);
+    const auto parameterIndex = midiControllerParameterIndices[controllerIndex].load(std::memory_order_acquire);
     if (parameterIndex < 0)
         return;
 
-    pendingMidiControllerValues[controllerIndex].store(std::clamp(controllerValue, 0, 127), std::memory_order_release);
+    const PendingMidiController event { parameterIndex, std::clamp(controllerValue, 0, 127) };
+    pendingMidiControllerValues[controllerIndex].store(event, std::memory_order_release);
 }
 
 synth::RenderStats SynthAudioProcessor::renderSegment(juce::AudioBuffer<float>& buffer, int startSample, int numSamples) noexcept
@@ -1713,8 +1714,8 @@ void SynthAudioProcessor::applyPendingMidiLearns()
 
 void SynthAudioProcessor::discardPendingMappedControllers()
 {
-    for (auto& value : pendingMidiControllerValues)
-        value.store(-1, std::memory_order_release);
+    for (auto& pending : pendingMidiControllerValues)
+        pending.store({}, std::memory_order_release);
 }
 
 void SynthAudioProcessor::applyPendingMappedControllers()
@@ -1727,12 +1728,12 @@ void SynthAudioProcessor::applyPendingMappedControllers()
     for (std::size_t index = 0; index < pendingMidiControllerValues.size(); ++index)
     {
         auto& pending = pendingMidiControllerValues[index];
-        if (pending.load(std::memory_order_acquire) < 0)
+        if (pending.load(std::memory_order_acquire).parameterIndex < 0)
             continue;
-        const auto controllerValue = pending.exchange(-1, std::memory_order_acq_rel);
-        const auto parameterIndex = midiControllerParameterIndices[index].load(std::memory_order_acquire);
-        if (parameterIndex >= 0 && controllerValue >= 0)
-            applyMappedControllerValue(parameterIndex, controllerValue);
+        // A map refresh must never redirect an earlier CC to a different parameter.
+        const auto event = pending.exchange({}, std::memory_order_acq_rel);
+        if (event.parameterIndex == midiControllerParameterIndices[index].load(std::memory_order_acquire))
+            applyMappedControllerValue(event.parameterIndex, event.value);
     }
 }
 

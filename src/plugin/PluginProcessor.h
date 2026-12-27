@@ -457,7 +457,13 @@ private:
     RawParameterPointers raw;
     RawNativeParameters nativeRaw;
     std::array<std::atomic<int>, 128> midiControllerParameterIndices {};
-    std::array<std::atomic<int>, 128> pendingMidiControllerValues {};
+    struct PendingMidiController
+    {
+        int parameterIndex = -1;
+        int value = 0;
+    };
+    static_assert(std::atomic<PendingMidiController>::is_always_lock_free);
+    std::array<std::atomic<PendingMidiController>, 128> pendingMidiControllerValues {};
     const std::filesystem::path midiMapFile;
     std::atomic<int> pendingMidiLearnParameterIndex { -1 };
     std::atomic<int> learnedMidiControllerNumber { -1 };

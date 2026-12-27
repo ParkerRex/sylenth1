@@ -295,6 +295,61 @@ bool restoreDiscardsOldMappedControllers()
     return parameterMatches(processor, level, 12.0f) && processor.getPresetWorkflowSnapshot().dirty;
 }
 
+bool queuedControllerKeepsOriginalTarget()
+{
+    juce::TemporaryFile map(".json");
+    const auto path = map.getFile().getFullPathName().toStdString();
+    SynthAudioProcessor first(path), second(path);
+    first.prepareToPlay(48000.0, 128);
+    juce::String message;
+    constexpr auto level = "master.level_db";
+    constexpr auto octave = "layer.1.osc.1.octave";
+    if (!writeParameter(first, level, -24.0f)
+        || !first.assignMidiController(23, octave, message)
+        || !first.assignMidiController(24, "macro.motion", message))
+        return false;
+
+    juce::AudioBuffer<float> buffer(2, 128);
+    auto send = [&] {
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::controllerEvent(1, 23, 127), 0);
+        first.processBlock(buffer, midi);
+    };
+    auto tick = [] {
+        juce::Thread::sleep(35);
+        juce::Timer::callPendingTimersSynchronously();
+    };
+
+    send();
+    if (!second.assignMidiController(23, level, message)
+        || !first.forgetMidiControllerForParameter("macro.motion", message)
+        || first.getLearnedMidiController(level) != 23)
+        return false;
+    tick();
+    if (!parameterMatches(first, level, -24.0f) || !parameterMatches(first, octave, 0.0f))
+        return false;
+
+    send();
+    tick();
+    if (!parameterMatches(first, level, 12.0f))
+        return false;
+
+    // A local reassignment must also discard the pending event.
+    send();
+    if (!first.assignMidiController(23, octave, message))
+        return false;
+    tick();
+    if (!parameterMatches(first, octave, 0.0f))
+        return false;
+
+    // An unrelated edit must preserve input for a mapping that did not change.
+    send();
+    if (!first.assignMidiController(24, "macro.motion", message))
+        return false;
+    tick();
+    return parameterMatches(first, octave, 4.0f);
+}
+
 bool sharedMidiMapPreservesOtherInstances()
 {
     juce::TemporaryFile map(".json");
@@ -1029,6 +1084,7 @@ int main()
     check(recoverKeyboardArpLatch(true), "keyboard overflow preserves host arp pitches");
     check(rejectedOverwritePreservesPreset(), "rejected overwrite preserves preset bytes and reloadability");
     check(restoreDiscardsOldMappedControllers(), "restore cancels stale CC while accepting fresh input");
+    check(queuedControllerKeepsOriginalTarget(), "queued CC cannot move to a new MIDI target");
     check(sharedMidiMapPreservesOtherInstances(), "MIDI Learn and Forget preserve other instances' mappings");
     check(overwriteUpdatesStoredBaseline(), "saved baseline survives navigation, host restore and Reset");
     check(invalidBankBaselinePreservesLiveState(), "malformed bank baseline preserves live program and Reset");
