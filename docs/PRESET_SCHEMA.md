@@ -41,6 +41,10 @@ Create-new saves use exclusive creation and reject an existing destination. Over
 
 The host sees 512 programs, divided into four subbanks of 128. Display numbering may be one-based; the processor API and persisted indices are zero-based. Startup slot 0 is Init, subsequent first-subbank slots contain owned factory patches, and the remaining slots are Init.
 
+Choose **PRESETS** or **MENU → Preset browser** to browse the current bank. Each page shows 64 programs numbered across the full bank (001–512). The range buttons and Page Up or Page Down browse pages without loading a sound. Click a program or use the arrow keys to select it. Escape or Close returns to the editor with that selection. The LCD shows the number within the active subbank. File loading stays in **MENU**.
+
+![Installed Linux VST3 browser with program 003 selected](assets/screenshots/program-browser.png)
+
 Program navigation stores the current edited sound in its program slot before selecting another slot. Changes remain available when returning to that program. The original baseline remains unchanged across navigation, allowing Reset to restore the program's original sound.
 
 - Rename changes the program name, capped at 128 characters.

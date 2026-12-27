@@ -67,6 +67,23 @@ private:
     bool active = false, valid = true;
 };
 
+bool browseBank(SynthAudioProcessor& processor, juce::Component& editor)
+{
+    auto* handler = findAccessibleControl(editor, "Bank programs");
+    if (handler == nullptr || !handler->getComponent().isVisible()) return false;
+    auto& browser = handler->getComponent();
+    const auto press = [&browser](int key) { return browser.keyPressed(juce::KeyPress(key)); };
+    processor.changeProgramName(511, "Last slot");
+    if (!press(juce::KeyPress::pageUpKey) || processor.getCurrentProgram() != 0
+        || findAccessibleControl(browser, "512   Last slot") == nullptr)
+        return false;
+    if (!press(juce::KeyPress::upKey) || processor.getCurrentProgram() != 511
+        || !press(juce::KeyPress::rightKey) || processor.getCurrentProgram() != 0)
+        return false;
+    return parameterMatches(processor, "layer.2.osc.1.octave", 1.0f)
+        && press(juce::KeyPress::escapeKey) && !browser.isVisible();
+}
+
 bool editorAccessibilityOperatesNativeControls()
 {
     SynthAudioProcessor processor;
@@ -152,10 +169,18 @@ bool editorAccessibilityOperatesNativeControls()
                     && parameterMatches(processor, "layer.1.osc.1.octave", 0.0f)
                     && findAccessibleControl(*editor, waveformSpec->name) == nullptr;
             }
+            auto* presets = findAccessibleControl(*editor, "Preset browser");
+            if (passed && presets != nullptr && presets->getActions().invoke(juce::AccessibilityActionType::press)
+                && juce::MessageManager::callAsync([&] {
+                    passed = browseBank(processor, *editor);
+                    juce::MessageManager::getInstance()->stopDispatchLoop();
+                }))
+                return;
+            passed = false;
             juce::MessageManager::getInstance()->stopDispatchLoop();
         }))
         return false;
-    // This is the final test: one dispatch loop applies the deferred Part B action safely.
+    // This is the final test: one dispatch loop applies the deferred Part B and browser actions.
     juce::MessageManager::getInstance()->runDispatchLoop();
     return passed;
 }
