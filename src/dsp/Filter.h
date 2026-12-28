@@ -23,9 +23,14 @@ public:
     float processPrepared(float input, float midiNote, const FilterParameters& parameters,
                           float cutoffModSemitones) noexcept;
 
+    // Called only for a pair prepared and reset together by Voice.
+    void processStereo(Filter& right, float& leftInput, float& rightInput, float note,
+                       const FilterParameters& settings, float modulation) noexcept;
     static float cutoffSemitonesToHz(float semitones) noexcept;
 
 private:
+    void updateCutoff(float midiNote, const FilterParameters& parameters, float cutoffModSemitones) noexcept;
+    float processChannel(float input) noexcept;
     void processStages(float input, float coefficient, float feedback, float driveGain) noexcept;
     float processCoreL4(float input, float coefficient, float feedback, float driveGain) noexcept;
     float processCore(float input, float coefficient, float feedback, float driveGain,

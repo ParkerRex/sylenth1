@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 
 namespace synth
 {
@@ -558,6 +559,8 @@ struct TransModParameters
 {
     std::array<TransModSlotParameters, transModSlotCount> slots {};
     std::array<TransModSlotParameters, transModSlotCount> activeSlots {};
+    static_assert(nativeModDestinationCount <= 64);
+    std::array<std::uint64_t, transModSlotCount> destinationMasks {};
     int activeSlotCount = 0;
     bool activeSlotCacheValid = false;
 };

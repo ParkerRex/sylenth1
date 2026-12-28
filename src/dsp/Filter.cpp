@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace synth
 {
@@ -207,6 +208,34 @@ float Filter::processPrepared(float input, float midiNote, const FilterParameter
     if (!preparedEnabled)
         return input;
 
+    updateCutoff(midiNote, parameters, cutoffModSemitones);
+    return processChannel(input);
+}
+
+void Filter::processStereo(Filter& right, float& leftInput, float& rightInput, float note,
+                           const FilterParameters& settings, float modulation) noexcept
+{
+    if (!preparedEnabled)
+        return;
+
+    // Only resonance and drive can change between block updates. A reset
+    // invalidates cachedDriveAmount, forcing preparation on the next sample.
+    if (!std::equal_to<float> {}(cachedDriveAmount, settings.drive) || !std::equal_to<float> {}(cachedResonance, settings.resonance))
+    {
+        prepareBlock(settings);
+        right.prepareBlock(settings);
+    }
+    updateCutoff(note, settings, modulation);
+    // Share coefficients, never the feedback history or delay samples.
+    right.cachedCoefficient = cachedCoefficient;
+    right.cachedCutoffSemitones = cachedCutoffSemitones;
+    right.cachedEffectiveSampleRate = cachedEffectiveSampleRate;
+    leftInput = processChannel(leftInput);
+    rightInput = right.processChannel(rightInput);
+}
+
+void Filter::updateCutoff(float midiNote, const FilterParameters& parameters, float cutoffModSemitones) noexcept
+{
     const auto keytrackSemitones = (midiNote - 60.0f) * preparedKeytrack;
     const auto cutoffSemitones = clampKnownFinite(parameters.cutoffSemitones + keytrackSemitones
                                                       + cutoffModSemitones,
@@ -222,7 +251,10 @@ float Filter::processPrepared(float input, float midiNote, const FilterParameter
         cachedCutoffSemitones = cutoffSemitones;
         cachedEffectiveSampleRate = preparedEffectiveSampleRate;
     }
+}
 
+float Filter::processChannel(float input) noexcept
+{
     if (preparedOversampling <= 1)
     {
         previousInput = input;

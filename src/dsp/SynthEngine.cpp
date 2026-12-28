@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 
 namespace synth
@@ -439,7 +440,13 @@ bool SynthEngine::setParameters(const SynthParameters& newParameters) noexcept
         if (parameters.transMod.activeSlotCount >= transModSlotCount)
             break;
 
-        parameters.transMod.activeSlots[static_cast<std::size_t>(parameters.transMod.activeSlotCount++)] = slot;
+        const auto active = static_cast<std::size_t>(parameters.transMod.activeSlotCount++);
+        parameters.transMod.activeSlots[active] = slot;
+        auto& mask = parameters.transMod.destinationMasks[active];
+        mask = 0;
+        for (std::size_t i = 0; i < slot.nativeDepths.size(); ++i)
+            if (!std::equal_to<float> {}(slot.nativeDepths[i], 0.0f))
+                mask |= std::uint64_t { 1 } << i;
     }
     parameters.transMod.activeSlotCacheValid = true;
     parameters.macro.motion = std::clamp(finiteOr(parameters.macro.motion, defaults.macro.motion), 0.0f, 1.0f);

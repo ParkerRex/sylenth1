@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <utility>
@@ -1562,6 +1563,98 @@ bool testFreeSampleHoldRateModulation()
     return true;
 }
 
+bool testStereoFilterMatchesSeparateChannels()
+{
+    for (const double rate : { 44100.0, 48000.0, 96000.0 })
+    {
+        synth::Filter left, right, referenceL, referenceR;
+        for (auto* filter : { &left, &right, &referenceL, &referenceR })
+            filter->prepare(rate);
+
+        synth::FilterParameters settings;
+        settings.keytrack = 0.6f;
+        for (int block = 0; block < 36; ++block)
+        {
+            settings.mode = static_cast<synth::FilterMode>(block % 9);
+            settings.oversampling = block % 4;
+            settings.enabled = block % 11 != 0;
+            settings.nativeTopology = block >= 18;
+            settings.warmDrive = block % 2 == 0;
+            settings.selfOscillation = block % 3 == 0;
+            // Voice primes both channels at block start before per-sample
+            // modulation. At high resonance this also seeds self-oscillation.
+            for (auto* filter : { &left, &right, &referenceL, &referenceR })
+                filter->prepareBlock(settings);
+            for (int i = 0; i < 128; ++i)
+            {
+                if (i == 64)
+                    for (auto* filter : { &left, &right, &referenceL, &referenceR })
+                        filter->reset();
+
+                settings.drive = static_cast<float>(i / 16) / 7.0f;
+                settings.resonance = static_cast<float>(i / 8) / 15.0f;
+                const auto mod = static_cast<float>(i - 64) * 0.4f;
+                auto l = std::sin(0.13f * static_cast<float>(i));
+                auto r = std::cos(0.25f * static_cast<float>(i));
+                referenceL.prepareBlock(settings);
+                referenceR.prepareBlock(settings);
+                const auto expectedL = referenceL.processPrepared(l, 52.0f, settings, mod);
+                const auto expectedR = referenceR.processPrepared(r, 52.0f, settings, mod);
+                left.processStereo(right, l, r, 52.0f, settings, mod);
+                if (!std::equal_to<float> {}(l, expectedL) || !std::equal_to<float> {}(r, expectedR))
+                    return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool testBlockLfoContinuity()
+{
+    synth::VoiceAllocator blocks, samples;
+    blocks.prepare(48000.0);
+    samples.prepare(48000.0);
+    synth::SynthParameters p;
+    p.lfo.mono = p.lfo2.mono = true;
+    p.lfo.shape = synth::LfoShapeChoice::Step;
+    p.lfo2.free = true;
+    p.direct.oscLfoSemitones = 0.75f;
+    p.layers[0].oscillators[0].voices = 2;
+    const auto equal = std::equal_to<float> {};
+    bool heard = false;
+    for (int pass = 0; pass < 64; ++pass)
+    {
+        if (pass == 4 || pass == 45)
+        {
+            blocks.noteOn(60, 0.8f, p);
+            samples.noteOn(60, 0.8f, p);
+        }
+        if (pass == 20)
+        {
+            blocks.stopAllWithFade(9);
+            samples.stopAllWithFade(9);
+        }
+        p.lfo.steps[0] = pass < 12 ? 0.25f : -0.5f;
+        p.lfo2.rateHz = 0.25f + static_cast<float>(pass);
+        float left[64], right[64], offset[64];
+        const int length = pass % 2 == 0 ? 31 : 64;
+        blocks.renderBlock(p, left, right, length, offset);
+        for (int i = 0; i < length; ++i)
+        {
+            const auto frame = samples.renderSample(p);
+            if (!equal(left[i], frame.left) || !equal(right[i], frame.right)
+                || !equal(offset[i], frame.phaserCenterOffsetHz))
+                return false;
+            heard = heard || std::abs(left[i]) > 0.0001f;
+        }
+        if (blocks.activeVoiceCount() != samples.activeVoiceCount()
+            || !equal(blocks.monoLfoPhase(), samples.monoLfoPhase())
+            || !equal(blocks.monoLfo2Phase(), samples.monoLfo2Phase()))
+            return false;
+    }
+    return heard;
+}
+
 bool testStepLfoTracksStepTable()
 {
     synth::SynthParameters parameters;
@@ -2159,6 +2252,16 @@ bool testPhaserBypassClearsRecursiveState()
 
 int main()
 {
+    if (!testStereoFilterMatchesSeparateChannels())
+    {
+        std::cerr << "Stereo filter differs from independent channels.\n";
+        return 1;
+    }
+    if (!testBlockLfoContinuity())
+    {
+        std::cerr << "Block render or shared LFO phase differs from sample rendering.\n";
+        return 1;
+    }
     if (!native_validation::run() || !native_arp_effects_validation::run())
         return 1;
 

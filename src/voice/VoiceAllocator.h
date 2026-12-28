@@ -61,6 +61,7 @@ private:
     bool allocationShapeChanged(const SynthParameters& parameters) const noexcept;
     void rememberAllocationShape(const SynthParameters& parameters) noexcept;
     void syncSecondMonoLfoConfig(const SynthParameters& parameters) noexcept;
+    StereoFrame renderFrame(const SynthParameters& parameters, bool configureLfos) noexcept;
     void syncMonoLfoConfig(const SynthParameters& parameters) noexcept;
     void markVoiceActive(int voiceIndex) noexcept;
     void removeActiveVoiceAt(int activeListIndex) noexcept;
