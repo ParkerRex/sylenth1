@@ -3,7 +3,10 @@
 Choose these switches from the host's automation parameter list or use
 `apply_batch` in [agent control](AGENT_CONTROL.md). Each defaults to off,
 including when loading a session or preset saved before the switch existed.
-The switches save with the sound. Existing knob ranges and IDs stay the same.
+Preset files include only enabled engine switches. Turn all switches off before
+saving a preset for an older version. An enabled switch requires a version that
+recognizes its ID. Host sessions retain every switch. Existing knob ranges
+and IDs stay the same.
 Set modes before playing a note. Switching algorithms while playing can change
 the waveform abruptly or clear the affected effect's history.
 
