@@ -28,6 +28,48 @@ public:
     FxStereoFrame process(FxStereoFrame input, const SynthParameters& parameters) noexcept;
 
 private:
+    friend class SynthEngine;
+    void prepareControls(const SynthParameters& parameters) noexcept;
+    FxStereoFrame processPrepared(FxStereoFrame input, const SynthParameters& parameters) noexcept;
+    std::array<float, 8> mixTargets {};
+    unsigned int movingControls = 0;
+    float phaserIncrement = 0.0f;
+    float chorusIncrement = 0.0f;
+    bool dualChorusActive = false;
+
+    struct DelayTap
+    {
+        int whole = 1;
+        float fraction = 0.0f;
+    };
+
+    // A fixed delay reads and overwrites one slot per sample. After a
+    // reset treat the first lap as silence without clearing the audio buffer.
+    struct ReverbDiffuser
+    {
+        std::vector<float> samples;
+        std::size_t cursor = 0;
+        bool primed = false;
+
+        void prepare(int sampleCount);
+        void reset() noexcept;
+        float process(float input) noexcept;
+    };
+
+    // All eight lines advance together. Padding is for indexing only:
+    // interpolation still clamps against the original delay length.
+    struct CombLine
+    {
+        std::vector<float> samples;
+        unsigned int mask = 0;
+        int maximumDelay = 0;
+
+        void prepare(int count);
+        DelayTap locate(float delay) const noexcept;
+        float read(DelayTap tap, unsigned int frame, int valid) const noexcept;
+        void write(unsigned int frame, float value) noexcept;
+    };
+
     struct DelayBuffer
     {
         std::vector<float> samples;
@@ -37,7 +79,8 @@ private:
         void prepare(int sampleCount);
         void reset() noexcept;
         float readAtWriteHead() const noexcept;
-        float read(int delaySamples) const noexcept;
+        DelayTap locate(float delaySamples) const noexcept;
+        float read(DelayTap tap) const noexcept;
         float readInterpolated(float delaySamples) const noexcept;
         void write(float value) noexcept;
     };
@@ -90,7 +133,14 @@ private:
     DelayBuffer delayRight;
     DelayBuffer chorusLeft;
     DelayBuffer chorusRight;
-    std::array<DelayBuffer, 8> reverbCombs;
+    std::array<DelayTap, 8> roomTaps {};
+    float tapSize = -1.0f;
+    float tapPreDelay = -1.0f;
+    DelayTap preDelayTap {};
+    std::array<CombLine, 8> reverbCombs;
+    unsigned int combFrame = 0;
+    int validCombFrames = 0;
+    int combHistoryLimit = 0;
     std::array<float, 8> reverbDampingStates {};
     float phaserPhase = 0.0f;
     bool phaserWasActive = false;
@@ -108,7 +158,7 @@ private:
     DelayBuffer chorusSecondRight;
     DelayBuffer reverbPreDelayLeft;
     DelayBuffer reverbPreDelayRight;
-    std::array<DelayBuffer, 8> reverbDiffusers;
+    std::array<ReverbDiffuser, 8> reverbDiffusers;
     std::array<DelayBuffer, 2> delayDiffusers;
     std::array<Biquad, 4> eqShelves;
     std::array<float, 4> eqSettings { -1.0f, -1.0f, -100.0f, -100.0f };

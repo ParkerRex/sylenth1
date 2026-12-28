@@ -505,9 +505,11 @@ RenderStats SynthEngine::process(float* left, float* right, int numSamples) noex
     stats.samplesRendered = std::max(0, numSamples);
     voices.syncActiveVoiceModulators(parameters);
 
+    if (stats.samplesRendered > 0)
+        fx.prepareControls(parameters);
     const auto emitSample = [&stats, left, right, this](int index, StereoFrame frame) noexcept {
         parameters.fx.phaserCenterOffsetHz = std::clamp(finiteOr(frame.phaserCenterOffsetHz, 0.0f), -20000.0f, 20000.0f);
-        const auto fxFrame = fx.process({ frame.left, frame.right }, parameters);
+        const auto fxFrame = fx.processPrepared({ frame.left, frame.right }, parameters);
         if (masterSmoothingRemaining > 0)
         {
             masterCurrentGain += (masterTargetGain - masterCurrentGain) / static_cast<float>(masterSmoothingRemaining);
