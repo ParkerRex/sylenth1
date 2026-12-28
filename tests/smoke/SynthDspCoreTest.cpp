@@ -1817,6 +1817,34 @@ bool testVoiceModesAndOutputSafety()
     return stats.invalidSamples == 0 && stats.peak <= 1.0f;
 }
 
+bool testFreshFxHistoryAfterReset()
+{
+    synth::SynthParameters state;
+    auto& fx = state.fx;
+    fx.enabled = fx.reverbEnabled = fx.delayEnabled = fx.chorusEnabled = true;
+    fx.chorusDualMode = true;
+    fx.chorusMix = fx.delayMix = fx.reverbMix = 0.6f;
+    fx.reverbPreDelayMs = 9.37f;
+    synth::FxChain used, fresh;
+    used.prepare(44100.0, 31);
+    fresh.prepare(44100.0, 31);
+    for (int n = 0; n < 22050; ++n)
+        used.process({ n % 991 == 0 ? 0.5f : 0.0f, -0.1f }, state);
+    used.reset();
+    for (int n = 0; n < 22050; ++n)
+    {
+        if (n == 5000) fx.reverbDecay = 0.8f;
+        if (n == 9000) fx.reverbPreDelayMs = 1.31f;
+        if (n == 13000) fx.chorusDualMode = false;
+        const synth::FxStereoFrame input { 0.0f, n == 0 ? 0.25f : 0.0f };
+        const auto a = fresh.process(input, state);
+        const auto b = used.process(input, state);
+        if (!(std::abs(a.left - b.left) <= 0.0f && std::abs(a.right - b.right) <= 0.0f))
+            return false;
+    }
+    return true;
+}
+
 bool testFxBypassIsDryEquivalent()
 {
     synth::SynthParameters dryParameters;
@@ -2490,6 +2518,12 @@ int main()
     if (!testVoiceModesAndOutputSafety())
     {
         std::cerr << "Voice mode/output safety test failed.\n";
+        return 1;
+    }
+
+    if (!testFreshFxHistoryAfterReset())
+    {
+        std::cerr << "FX reset retained stale history\n";
         return 1;
     }
 

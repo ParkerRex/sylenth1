@@ -1,7 +1,9 @@
 #include "FxChain.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <functional>
 
 namespace synth
 {
@@ -156,6 +158,67 @@ float fxTailLengthSeconds(const SynthParameters& parameters) noexcept
     return delayTail + reverbTail + chorusTail + phaserTail + distortionTail + eqTail;
 }
 
+void FxChain::ReverbDiffuser::prepare(int sampleCount)
+{
+    samples.assign(static_cast<std::size_t>(std::max(2, sampleCount)), 0.0f);
+    reset();
+}
+
+void FxChain::ReverbDiffuser::reset() noexcept
+{
+    cursor = 0;
+    primed = false;
+}
+
+float FxChain::ReverbDiffuser::process(float input) noexcept
+{
+    const auto previous = primed ? samples[cursor] : 0.0f;
+    const auto output = previous - input * 0.5f;
+    if (!samples.empty())
+    {
+        const auto stored = input + output * 0.5f;
+        samples[cursor] = std::abs(stored) < 1.0e-20f ? 0.0f : finiteOrZero(stored);
+        if (++cursor == samples.size())
+        {
+            cursor = 0;
+            primed = true;
+        }
+    }
+    return output;
+}
+
+void FxChain::CombLine::prepare(int count)
+{
+    maximumDelay = count - 2;
+    const auto sampleCount = static_cast<int>(std::bit_ceil(static_cast<unsigned int>(count)));
+    samples.assign(static_cast<std::size_t>(std::max(2, sampleCount)), 0.0f);
+    mask = static_cast<unsigned int>(sampleCount - 1);
+}
+
+FxChain::DelayTap FxChain::CombLine::locate(float delay) const noexcept
+{
+    if (maximumDelay < 1)
+        return {};
+    delay = std::clamp(delay, 1.0f, static_cast<float>(maximumDelay));
+    const auto whole = static_cast<int>(delay);
+    return { whole, delay - static_cast<float>(whole) };
+}
+
+float FxChain::CombLine::read(DelayTap tap, unsigned int frame, int valid) const noexcept
+{
+    if (valid < tap.whole)
+        return 0.0f;
+    const auto pos = frame - static_cast<unsigned int>(tap.whole);
+    const auto first = samples[pos & mask];
+    const auto older = valid > tap.whole ? samples[(pos - 1u) & mask] : 0.0f;
+    return first + (older - first) * tap.fraction;
+}
+
+void FxChain::CombLine::write(unsigned int frame, float value) noexcept
+{
+    samples[frame & mask] = std::abs(value) < 1.0e-20f ? 0.0f : finiteOrZero(value);
+}
+
 void FxChain::DelayBuffer::prepare(int sampleCount)
 {
     samples.assign(static_cast<std::size_t>(std::max(2, sampleCount)), 0.0f);
@@ -180,35 +243,37 @@ float FxChain::DelayBuffer::readAtWriteHead() const noexcept
     return samples[static_cast<std::size_t>(writeIndex)];
 }
 
-float FxChain::DelayBuffer::read(int delaySamples) const noexcept
-{
-    const auto size = static_cast<int>(samples.size());
-    if (size <= 1)
-        return 0.0f;
-
-    delaySamples = std::clamp(delaySamples, 1, size - 1);
-    if (delaySamples > validSamples)
-        return 0.0f;
-
-    auto index = writeIndex - delaySamples;
-    while (index < 0)
-        index += size;
-
-    return samples[static_cast<std::size_t>(index)];
-}
-
 float FxChain::DelayBuffer::readInterpolated(float delaySamples) const noexcept
 {
-    const auto size = static_cast<int>(samples.size());
-    if (size <= 1)
-        return 0.0f;
+    return read(locate(delaySamples));
+}
 
-    delaySamples = std::clamp(delaySamples, 1.0f, static_cast<float>(size - 2));
-    const auto floorDelay = static_cast<int>(std::floor(delaySamples));
-    const auto fraction = delaySamples - static_cast<float>(floorDelay);
-    const auto first = read(floorDelay);
-    const auto second = read(floorDelay + 1);
-    return first + (second - first) * fraction;
+FxChain::DelayTap FxChain::DelayBuffer::locate(float delaySamples) const noexcept
+{
+    const auto size = static_cast<int>(samples.size());
+    if (size < 3)
+        return {};
+
+    // Clamp once for both neighbours. At startup and after reset, older
+    // samples outside the written portion of the ring are still silence.
+    const auto delay = std::clamp(delaySamples, 1.0f, static_cast<float>(size - 2));
+    const auto whole = static_cast<int>(delay);
+    return { whole, delay - static_cast<float>(whole) };
+}
+
+float FxChain::DelayBuffer::read(DelayTap tap) const noexcept
+{
+    const auto whole = tap.whole;
+    const auto size = static_cast<int>(samples.size());
+    if (whole > validSamples)
+        return 0.0f;
+    auto index = writeIndex - whole;
+    if (index < 0)
+        index += size;
+    const auto first = samples[static_cast<std::size_t>(index)];
+    const auto older = index == 0 ? size - 1 : index - 1;
+    const auto second = whole < validSamples ? samples[static_cast<std::size_t>(older)] : 0.0f;
+    return first + (second - first) * tap.fraction;
 }
 
 void FxChain::DelayBuffer::write(float value) noexcept
@@ -217,8 +282,10 @@ void FxChain::DelayBuffer::write(float value) noexcept
         return;
 
     samples[static_cast<std::size_t>(writeIndex)] = std::abs(value) < 1.0e-20f ? 0.0f : finiteOrZero(value);
-    writeIndex = (writeIndex + 1) % static_cast<int>(samples.size());
-    validSamples = std::min(validSamples + 1, static_cast<int>(samples.size()));
+    const auto size = static_cast<int>(samples.size());
+    if (++writeIndex == size)
+        writeIndex = 0;
+    validSamples = std::min(validSamples + 1, size);
 }
 
 void FxChain::prepare(double newSampleRate, int newMaxBlockSize)
@@ -226,6 +293,7 @@ void FxChain::prepare(double newSampleRate, int newMaxBlockSize)
     sampleRate = std::isfinite(newSampleRate) && newSampleRate > 0.0
         ? std::clamp(newSampleRate, 8000.0, 384000.0)
         : 44100.0;
+    tapSize = tapPreDelay = -1.0f;
     smoothingCoefficient = 1.0f - std::exp(-1.0f / (0.010f * static_cast<float>(sampleRate)));
     maxBlockSize = std::max(1, newMaxBlockSize);
     compressorAttackCoefficient = 1.0f / (0.004f * static_cast<float>(sampleRate));
@@ -258,8 +326,12 @@ void FxChain::prepare(double newSampleRate, int newMaxBlockSize)
         0.0311f, 0.0399f, 0.0449f, 0.0477f
     };
 
+    combHistoryLimit = 0;
     for (std::size_t i = 0; i < reverbCombs.size(); ++i)
+    {
         reverbCombs[i].prepare(secondsToSamples(sampleRate, combSeconds[i] * 4.0f) + 2);
+        combHistoryLimit = std::max(combHistoryLimit, reverbCombs[i].maximumDelay + 1);
+    }
 
     distortionReconstruction.prepare(sampleRate, 4);
     phaserReconstruction.prepare(sampleRate, 2);
@@ -273,8 +345,8 @@ void FxChain::reset() noexcept
     delayRight.reset();
     chorusLeft.reset();
     chorusRight.reset();
-    for (auto& comb : reverbCombs)
-        comb.reset();
+    combFrame = 0;
+    validCombFrames = 0;
     reverbDampingStates.fill(0.0f);
     resetPhaser();
     compressorEnvelope = 0.0f;
@@ -298,13 +370,56 @@ void FxChain::reset() noexcept
     delayLowState = delayHighState = {};
     cachedDelayLowCut = cachedDelayHighCut = cachedAttackMs = cachedReleaseMs = -1.0f;
     smoothedDelayLeft = smoothedDelayRight = 0.0f;
-    controlsInitialized = globalWasActive = delayWasActive = chorusWasActive = false;
+    controlsInitialized = globalWasActive = delayWasActive = dualChorusActive = chorusWasActive = false;
     distortionReconstruction.reset();
     phaserReconstruction.reset();
     chorusReconstruction.reset();
 }
 
 FxStereoFrame FxChain::process(FxStereoFrame input, const SynthParameters& parameters) noexcept
+{
+    prepareControls(parameters);
+    return processPrepared(input, parameters);
+}
+
+// SynthEngine splits at event boundaries. Only the phaser offset changes per
+// sample inside a segment. Keep smoothing and the audio path at full rate.
+void FxChain::prepareControls(const SynthParameters& parameters) noexcept
+{
+    if (!parameters.fx.enabled)
+        return;
+    mixTargets = {
+        parameters.fx.saturationEnabled ? parameters.fx.saturationMix : 0.0f,
+        parameters.fx.phaserEnabled ? parameters.fx.phaserMix : 0.0f,
+        parameters.fx.chorusEnabled ? parameters.fx.chorusMix : 0.0f,
+        parameters.fx.delayEnabled ? parameters.fx.delayMix : 0.0f,
+        parameters.fx.reverbEnabled ? parameters.fx.reverbMix : 0.0f,
+        parameters.fx.compressorEnabled ? parameters.fx.compressorMix : 0.0f,
+        parameters.fx.saturationDrive,
+        parameters.fx.eqEnabled ? 1.0f : 0.0f
+    };
+    movingControls = 0;
+    for (std::size_t i = 0; i < mixTargets.size(); ++i)
+    {
+        const auto target = clampUnit(finiteOrZero(mixTargets[i]));
+        mixTargets[i] = target;
+        if (!controlsInitialized)
+            mixStates[i] = target;
+        else if (!std::equal_to<float> {}(target, mixStates[i]))
+            movingControls |= 1u << i;
+    }
+    controlsInitialized = true;
+    const auto effectRate = [&](float rate, DelaySyncDivision division) {
+        return parameters.sync ? std::clamp(finiteOrZero(tempoSyncedEffectRateHz(parameters.tempoBpm, division)), 0.02f, 60.0f)
+                               : std::clamp(finiteOrZero(rate), 0.02f, 8.0f);
+    };
+    phaserIncrement = effectRate(parameters.fx.phaserRateHz, parameters.fx.phaserSyncDivision)
+        / static_cast<float>(sampleRate);
+    chorusIncrement = effectRate(parameters.fx.chorusRateHz, parameters.fx.chorusSyncDivision)
+        / (2.0f * static_cast<float>(sampleRate));
+}
+
+FxStereoFrame FxChain::processPrepared(FxStereoFrame input, const SynthParameters& parameters) noexcept
 {
     input.left = finiteOrZero(input.left);
     input.right = finiteOrZero(input.right);
@@ -317,25 +432,13 @@ FxStereoFrame FxChain::process(FxStereoFrame input, const SynthParameters& param
     globalWasActive = true;
     input.left = std::clamp(input.left, -64.0f, 64.0f);
     input.right = std::clamp(input.right, -64.0f, 64.0f);
-    const std::array<float, 8> targets {
-        parameters.fx.saturationEnabled ? parameters.fx.saturationMix : 0.0f,
-        parameters.fx.phaserEnabled ? parameters.fx.phaserMix : 0.0f,
-        parameters.fx.chorusEnabled ? parameters.fx.chorusMix : 0.0f,
-        parameters.fx.delayEnabled ? parameters.fx.delayMix : 0.0f,
-        parameters.fx.reverbEnabled ? parameters.fx.reverbMix : 0.0f,
-        parameters.fx.compressorEnabled ? parameters.fx.compressorMix : 0.0f,
-        parameters.fx.saturationDrive,
-        parameters.fx.eqEnabled ? 1.0f : 0.0f
-    };
-    for (std::size_t i = 0; i < targets.size(); ++i)
+    for (auto mask = movingControls; mask != 0; mask &= mask - 1)
     {
-        const auto target = clampUnit(finiteOrZero(targets[i]));
-        if (!controlsInitialized)
-            mixStates[i] = target;
-        else
-            smooth(target, mixStates[i]);
+        const auto i = static_cast<std::size_t>(std::countr_zero(mask));
+        smooth(mixTargets[i], mixStates[i]);
+        if (std::equal_to<float> {}(mixStates[i], mixTargets[i]))
+            movingControls &= ~(1u << i);
     }
-    controlsInitialized = true;
     auto output = processSaturation(input, parameters);
     output = processPhaser(output, parameters);
     output = processChorus(output, parameters);
@@ -401,11 +504,7 @@ FxStereoFrame FxChain::processPhaser(FxStereoFrame input, const SynthParameters&
             resetPhaser();
         return input;
     }
-    auto rateParameters = parameters.fx;
-    rateParameters.phaserRateHz = parameters.sync
-        ? tempoSyncedEffectRateHz(parameters.tempoBpm, parameters.fx.phaserSyncDivision)
-        : std::clamp(finiteOrZero(parameters.fx.phaserRateHz), 0.02f, 8.0f);
-    return processPhaser(input, rateParameters);
+    return processPhaser(input, parameters.fx);
 }
 
 FxStereoFrame FxChain::processChorus(FxStereoFrame input, const SynthParameters& parameters) noexcept
@@ -416,11 +515,7 @@ FxStereoFrame FxChain::processChorus(FxStereoFrame input, const SynthParameters&
             resetChorus();
         return input;
     }
-    auto rateParameters = parameters.fx;
-    rateParameters.chorusRateHz = parameters.sync
-        ? tempoSyncedEffectRateHz(parameters.tempoBpm, parameters.fx.chorusSyncDivision)
-        : std::clamp(finiteOrZero(parameters.fx.chorusRateHz), 0.02f, 8.0f);
-    return processChorus(input, rateParameters);
+    return processChorus(input, parameters.fx);
 }
 
 FxStereoFrame FxChain::processEq(FxStereoFrame input, const SynthParameters& parameters) noexcept
@@ -478,8 +573,8 @@ void FxChain::resetPhaser() noexcept
 
 void FxChain::resetReverb() noexcept
 {
-    for (auto& comb : reverbCombs)
-        comb.reset();
+    combFrame = 0;
+    validCombFrames = 0;
     reverbDampingStates.fill(0.0f);
     reverbPreDelayLeft.reset();
     reverbPreDelayRight.reset();
@@ -495,7 +590,7 @@ void FxChain::resetChorus() noexcept
     chorusSecondLeft.reset();
     chorusSecondRight.reset();
     chorusReconstruction.reset();
-    chorusWasActive = false;
+    dualChorusActive = chorusWasActive = false;
     previousChorusInput = {};
 }
 
@@ -610,8 +705,7 @@ FxStereoFrame FxChain::processPhaser(FxStereoFrame input, const FxParameters& pa
         smoothedPhaserCenter = center;
     phaserWasActive = true;
     smooth(center, smoothedPhaserCenter);
-    const auto rate = std::clamp(finiteOrZero(parameters.phaserRateHz), 0.02f, 60.0f);
-    phaserPhase += rate / static_cast<float>(sampleRate);
+    phaserPhase += phaserIncrement;
     phaserPhase -= std::floor(phaserPhase);
     const auto modulation = std::sin(phaserPhase * twoPi) * clampUnit(finiteOrZero(parameters.phaserDepth)) * 3.0f;
     const auto frequency = smoothedPhaserCenter * std::exp2(modulation);
@@ -630,15 +724,22 @@ FxStereoFrame FxChain::processPhaser(FxStereoFrame input, const FxParameters& pa
                 phaserFrequencyMultipliers[channel][stage] = std::exp2(channelOffset + distance * spread);
             }
     }
+    // Both oversampling steps use the same frequency. State stays independent.
+    std::array<std::array<float, 6>, 2> coefficients;
+    for (std::size_t channel = 0; channel < coefficients.size(); ++channel)
+        for (std::size_t stage = 0; stage < coefficients[channel].size(); ++stage)
+        {
+            const auto stageFrequency = std::clamp(frequency * phaserFrequencyMultipliers[channel][stage],
+                                                   10.0f, static_cast<float>(sampleRate) * 0.45f);
+            const auto bilinear = 3.14159265358979323846f * stageFrequency / (2.0f * static_cast<float>(sampleRate));
+            coefficients[channel][stage] = (1.0f - bilinear) / (1.0f + bilinear);
+        }
     auto processChannel = [&](float value, std::size_t channel, float& previous) noexcept {
         auto output = value + previous * feedback;
         auto& states = phaserStages[channel];
         for (std::size_t stage = 0; stage < states.size(); ++stage)
         {
-            const auto stageFrequency = std::clamp(frequency * phaserFrequencyMultipliers[channel][stage],
-                                                   10.0f, static_cast<float>(sampleRate) * 0.45f);
-            const auto bilinear = 3.14159265358979323846f * stageFrequency / (2.0f * static_cast<float>(sampleRate));
-            const auto coefficient = (1.0f - bilinear) / (1.0f + bilinear);
+            const auto coefficient = coefficients[channel][stage];
             const auto next = -coefficient * output + states[stage];
             states[stage] = finiteOrZero(output + coefficient * next);
             if (std::abs(states[stage]) < 1.0e-20f)
@@ -673,15 +774,20 @@ FxStereoFrame FxChain::processChorus(FxStereoFrame input, const FxParameters& pa
         chorusSecondRight.reset();
         smoothedChorusDelay = delay;
     }
+    if (dualChorusActive && !parameters.chorusDualMode)
+    {
+        chorusSecondLeft.reset();
+        chorusSecondRight.reset();
+    }
+    dualChorusActive = parameters.chorusDualMode;
     chorusWasActive = true;
     smooth(delay, smoothedChorusDelay);
-    const auto rate = std::clamp(finiteOrZero(parameters.chorusRateHz), 0.02f, 60.0f);
     const auto depth = std::clamp(finiteOrZero(parameters.chorusDepthMs), 0.0f, 24.0f);
     const auto feedback = std::clamp(finiteOrZero(parameters.chorusFeedback), -0.95f, 0.95f);
     FxStereoFrame wet;
     for (int subsample = 0; subsample < 2; ++subsample)
     {
-        chorusPhase += rate / (2.0f * static_cast<float>(sampleRate));
+        chorusPhase += chorusIncrement;
         chorusPhase -= std::floor(chorusPhase);
         const auto phase = chorusPhase * twoPi;
         const auto scale = 0.002f * static_cast<float>(sampleRate);
@@ -701,11 +807,6 @@ FxStereoFrame FxChain::processChorus(FxStereoFrame input, const FxParameters& pa
             chorusSecondRight.write(right + secondRight * feedback);
             wet.left = 0.5f * (firstLeft + secondLeft);
             wet.right = 0.5f * (firstRight + secondRight);
-        }
-        else
-        {
-            chorusSecondLeft.reset();
-            chorusSecondRight.reset();
         }
         wet = chorusReconstruction.process(wet);
     }
@@ -819,6 +920,8 @@ FxStereoFrame FxChain::processDelay(FxStereoFrame input, const SynthParameters& 
 
 FxStereoFrame FxChain::processReverb(FxStereoFrame input, const FxParameters& parameters) noexcept
 {
+    if (combHistoryLimit == 0)
+        return input;
     const auto size = clampUnit(finiteOrZero(parameters.reverbDecay));
     const auto predelay = std::clamp(finiteOrZero(parameters.reverbPreDelayMs), 0.0f, 500.0f);
     if (!reverbWasActive)
@@ -830,7 +933,14 @@ FxStereoFrame FxChain::processReverb(FxStereoFrame input, const FxParameters& pa
     smooth(size, smoothedReverbSize);
     smooth(predelay, smoothedReverbPreDelay);
     const auto preSamples = smoothedReverbPreDelay * 0.001f * static_cast<float>(sampleRate);
-    const auto excitation = preSamples < 1.0f ? input : FxStereoFrame { reverbPreDelayLeft.readInterpolated(preSamples), reverbPreDelayRight.readInterpolated(preSamples) };
+    const auto preDelayChanged = !std::equal_to<float> {}(tapPreDelay, preSamples);
+    if (preDelayChanged)
+    {
+        preDelayTap = reverbPreDelayLeft.locate(preSamples);
+        tapPreDelay = preSamples;
+    }
+    const auto excitation = preSamples < 1.0f ? input
+        : FxStereoFrame { reverbPreDelayLeft.read(preDelayTap), reverbPreDelayRight.read(preDelayTap) };
     reverbPreDelayLeft.write(input.left);
     reverbPreDelayRight.write(input.right);
     const auto damping = clampUnit(finiteOrZero(parameters.reverbDamp)) * 0.95f;
@@ -838,17 +948,25 @@ FxStereoFrame FxChain::processReverb(FxStereoFrame input, const FxParameters& pa
     constexpr std::array<float, 8> times {
         0.0297f, 0.0371f, 0.0411f, 0.0437f, 0.0311f, 0.0399f, 0.0449f, 0.0477f
     };
+    if (!std::equal_to<float> {}(tapSize, smoothedReverbSize))
+    {
+        for (std::size_t i = 0; i < reverbCombs.size(); ++i)
+        {
+            const auto delay = times[i] * (0.5f + 3.5f * smoothedReverbSize) * static_cast<float>(sampleRate);
+            roomTaps[i] = reverbCombs[i].locate(delay);
+        }
+        tapSize = smoothedReverbSize;
+    }
     const auto mono = 0.5f * (excitation.left + excitation.right);
     FxStereoFrame wet;
     for (std::size_t i = 0; i < reverbCombs.size(); ++i)
     {
-        const auto delay = times[i] * (0.5f + 3.5f * smoothedReverbSize) * static_cast<float>(sampleRate);
-        const auto previous = reverbCombs[i].readInterpolated(delay);
+        const auto previous = reverbCombs[i].read(roomTaps[i], combFrame, validCombFrames);
         auto& state = reverbDampingStates[i];
         state = finiteOrZero(previous * (1.0f - damping) + state * damping);
         if (std::abs(state) < 1.0e-20f)
             state = 0.0f;
-        reverbCombs[i].write(mono + (i < 4 ? excitation.left : excitation.right) * 0.35f + state * feedback);
+        reverbCombs[i].write(combFrame, mono + (i < 4 ? excitation.left : excitation.right) * 0.35f + state * feedback);
         if (i < 4)
             wet.left += previous;
         else
@@ -856,13 +974,16 @@ FxStereoFrame FxChain::processReverb(FxStereoFrame input, const FxParameters& pa
     }
     wet.left *= 0.125f;
     wet.right *= 0.125f;
-    for (std::size_t i = 0; i < reverbDiffusers.size(); ++i)
+    // Unsigned wrap is exact for every power-of-two line. Invalidate
+    // history in constant time on reset, without touching the buffers.
+    ++combFrame;
+    if (validCombFrames < combHistoryLimit)
+        ++validCombFrames;
+    constexpr auto stages = std::tuple_size_v<decltype(reverbDiffusers)> / 2;
+    for (std::size_t i = 0; i < stages; ++i)
     {
-        auto& value = i < reverbDiffusers.size() / 2 ? wet.left : wet.right;
-        const auto previous = reverbDiffusers[i].readAtWriteHead();
-        const auto output = previous - value * 0.5f;
-        reverbDiffusers[i].write(value + output * 0.5f);
-        value = output;
+        wet.left = reverbDiffusers[i].process(wet.left);
+        wet.right = reverbDiffusers[i + stages].process(wet.right);
     }
     wet = applyWidth(wet, parameters.reverbWidth);
     return { mix(input.left, wet.left, mixStates[4]), mix(input.right, wet.right, mixStates[4]) };
