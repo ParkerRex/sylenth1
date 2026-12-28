@@ -23,3 +23,11 @@ Compensate the four-pole filter feedback as cutoff and drive change. With self-o
 ## Progressive Distortion (`engine.progressive_distortion`)
 
 Enable distortion and raise its mix and drive. At zero drive the signal passes through unchanged. Soft, Clip and Fold use gradual gain curves, Bitcrush blends adjacent resolutions and Decimate keeps its hold time consistent across project rates.
+
+## Fourier Waves (`engine.fourier_waves`)
+
+Use a pitch-dependent harmonic bank for saw and pulse waveforms, including the saw component of Saw Triangle. The harmonic limit follows detune and pitch bends to reduce foldover at high notes.
+
+## Spread Unison (`engine.spread_unison`)
+
+Distribute oscillator copies across a shared detune and stereo span. Pan moves the entire image to either endpoint. With unison off, only the pan law changes for stereo stacks.

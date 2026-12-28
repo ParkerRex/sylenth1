@@ -2064,6 +2064,78 @@ bool testNativeFilterTrackingAndRejection()
     return true;
 }
 
+bool testNativeStereoAndCopies()
+{
+    synth::OscillatorStack whole, a, b;
+    synth::LayerOscillatorParameters slot;
+    slot.waveform = synth::OscillatorSlotWaveform::Saw;
+    slot.stereo = 1.0f;
+    slot.detune = 0.5f;
+    for (auto* stack : { &whole, &a, &b })
+    {
+        stack->prepare(48000.0);
+        stack->resetNativePhase(0.25f);
+    }
+
+    // Two interleaved copies must have the same spread and beating as eight local voices.
+    for (const auto pan : { 0.0f, -0.5f, 0.5f, -1.0f, 1.0f })
+    {
+        slot.pan = pan;
+        for (int i = 0; i < 8192; ++i)
+        {
+            slot.voices = 8;
+            const auto ref = whole.renderNative(69.0f, slot, 0.0f, 0.0f, 0, 1, false, true);
+            if ((pan < -0.99f && std::abs(ref.right) > 1.0e-7f)
+                || (pan > 0.99f && std::abs(ref.left) > 1.0e-7f))
+                return false;
+            slot.voices = 4;
+            const auto x = a.renderNative(69.0f, slot, 0.0f, 0.0f, 0, 2, false, true);
+            const auto y = b.renderNative(69.0f, slot, 0.0f, 0.0f, 1, 2, false, true);
+            if (std::abs((x.left + y.left) * 0.70710678f - ref.left) > 0.00001f
+                || std::abs((x.right + y.right) * 0.70710678f - ref.right) > 0.00001f)
+                return false;
+        }
+    }
+    slot.pan = 0.0f;
+    slot.voices = 1;
+    slot.detune = 0.0f;
+    a.resetNativePhase(0.25f);
+    const auto left = a.renderNative(69.0f, slot, 0.0f, 0.0f, 0, 2, false, true);
+    const auto right = a.renderNative(69.0f, slot, 0.0f, 0.0f, 1, 2, false, true);
+    const auto mono = a.renderNative(69.0f, slot, 0.0f, 0.0f, 0, 1, false, true);
+    return std::abs(left.right) < 1.0e-7f && std::abs(left.left) > 0.01f
+        && std::abs(right.left) < 1.0e-7f && std::abs(right.right) > 0.01f
+        && std::abs(mono.left - mono.right) < 1.0e-7f;
+}
+
+bool testNativeSpectralEdges()
+{
+    // At 44.1 kHz the 16th harmonic of A6 would fold to 15940 Hz.
+    for (const auto wave : { synth::OscillatorSlotWaveform::Saw, synth::OscillatorSlotWaveform::Pulse })
+    {
+        synth::OscillatorStack osc;
+        osc.prepare(44100.0);
+        synth::LayerOscillatorParameters slot;
+        slot.voices = 1;
+        slot.waveform = wave;
+        const auto alias = wave == synth::OscillatorSlotWaveform::Saw ? 15940.0 : 14180.0;
+        double re = 0.0, im = 0.0, fundamental = 0.0, quadrature = 0.0;
+        for (int i = 0; i < 44100; ++i)
+        {
+            const auto v = osc.renderNative(93, slot, 0, 0, 0, 1, true).left;
+            const auto t = i * 6.283185307179586 / 44100.0;
+            re += v * std::cos(t * alias);
+            im += v * std::sin(t * alias);
+            fundamental += v * std::cos(t * 1760.0);
+            quadrature += v * std::sin(t * 1760.0);
+        }
+        const auto main = std::hypot(fundamental, quadrature);
+        if (!(main > 5000 && std::hypot(re, im) < main * 0.001))
+            return false;
+    }
+    return true;
+}
+
 bool testFxDelaySyncAndTail()
 {
     synth::FxChain fx;
@@ -2728,6 +2800,18 @@ int main()
     if (!testNativeFilterTrackingAndRejection())
     {
         std::cerr << "NativeFilterTrackingAndRejection regression.\n";
+        return 1;
+    }
+
+    if (!testNativeStereoAndCopies())
+    {
+        std::cerr << "NativeStereoAndCopies regression.\n";
+        return 1;
+    }
+
+    if (!testNativeSpectralEdges())
+    {
+        std::cerr << "NativeSpectralEdges regression.\n";
         return 1;
     }
 
