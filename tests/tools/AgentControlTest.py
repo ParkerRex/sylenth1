@@ -1,5 +1,6 @@
 """Black-box control checks. All files and synthetic notes belong to this run."""
 
+from contextlib import contextmanager
 import json
 import math
 import os
@@ -17,6 +18,8 @@ from control_render import FIXTURE, NOTE, REQUESTS
 
 RENDERER = Path(sys.argv.pop(1)).resolve()
 LEVEL = "master.level_db"
+MODE = "engine.tracking_filter"
+TRANSPORTS = (None, "2025-06-18", "2025-11-25")
 ON, OFF = NOTE["events"]
 PANIC = {"type": "panic", "sample": 7219}
 
@@ -57,6 +60,54 @@ class ControlTest(unittest.TestCase):
             if not r["ok"]:
                 self.assertTrue(r["error"]["code"] and r["error"]["message"])
         return responses
+
+    @contextmanager
+    def session(self, protocol, *, root=None):
+        """Feed replies back into the same CLI or MCP process."""
+        args = [RENDERER, "--mcp" if protocol else "--control"]
+        if root is not None:
+            args.extend(["--root", root])
+        with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, cwd=self.root) as process:
+            def send(request):
+                process.stdin.write(lines([request]))
+                process.stdin.flush()
+
+            request_id = 0
+
+            def rpc(method, **params):
+                nonlocal request_id
+                request_id += 1
+                send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+                return json.loads(process.stdout.readline())["result"]
+
+            if protocol:
+                init = rpc("initialize", protocolVersion=protocol, capabilities={},
+                           clientInfo={"name": "control-test", "version": "1"})
+                self.assertEqual(init["protocolVersion"], protocol)
+                send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+            status = 0
+
+            def call(op, **args):
+                nonlocal status
+                if protocol:
+                    result = rpc("tools/call", name=op, arguments={"version": 1, **args})
+                    reply = result["structuredContent"]
+                    self.assertEqual(result["isError"], not reply["ok"])
+                    self.assertEqual(json.loads(result["content"][0]["text"]), reply)
+                    if op == "capabilities" and reply["ok"]:
+                        self.assertEqual(rpc("tools/list")["tools"], reply["result"]["tools"])
+                else:
+                    send(command(op, **args))
+                    reply = json.loads(process.stdout.readline())
+                    if not reply["ok"]:
+                        status = 2
+                return reply
+
+            yield call
+            process.stdin.close()
+            self.assertEqual(process.wait(timeout=10), status)
 
     def audio(self, name):
         with wave.open(str(self.root / name), "rb") as wav:
@@ -100,6 +151,52 @@ class ControlTest(unittest.TestCase):
         self.call(command("apply_batch", values={"fx.phaser_feedback": 0.95, "fx.chorus_depth_ms": 0.1}))
         bad = [batch(1e100), batch(-1e100), command("apply_batch", values={"fx.phaser_feedback": 0.951})]
         self.assertFalse(any(r["ok"] for r in self.call(*bad, code=2)))
+
+    def test_parameter_groups_without_files(self):
+        for protocol in TRANSPORTS:
+            with self.subTest(protocol=protocol), self.session(protocol) as call:
+                tools = call("capabilities")["result"]["tools"]
+                schema = next(t["inputSchema"] for t in tools if t["name"] == "describe_parameters")
+                groups = schema["properties"]["group"]["enum"]
+                self.assertNotIn("group", schema["required"])
+                self.assertIn("engine", groups)
+                for enabled in (False, True):
+                    if enabled:
+                        self.assertTrue(call("apply_batch", values={MODE: True, LEVEL: -9})["ok"])
+                    modes = call("describe_parameters", group="engine")["result"]
+                    full = call("describe_parameters")["result"]
+                    self.assertCountEqual(groups, {p["group"] for p in full})
+                    self.assertEqual(modes, [p for p in full if p["group"] == "engine"])
+                    self.assertEqual(len(modes), 9)
+                    self.assertTrue(all(p["type"] == "bool" for p in modes))
+                    self.assertIs(next(p["value"] for p in modes if p["id"] == MODE), enabled)
+                for group in ("ENGINE", "", "eng"):
+                    error = call("describe_parameters", group=group)["error"]
+                    self.assertEqual((error["code"], error["field"]), ("unknown_group", "group"))
+                self.assertEqual(call("describe_parameters")["result"], full)
+
+    def test_restore_capture_without_files(self):
+        for protocol in TRANSPORTS:
+            with self.subTest(protocol=protocol), self.session(protocol) as call:
+                tools = call("capabilities")["result"]["tools"]
+                self.assertIn("restore_preset", [tool["name"] for tool in tools])
+                self.assertTrue(call("apply_batch", values={LEVEL: -12, MODE: False})["ok"])
+                before = call("describe_parameters")["result"]
+                document = call("capture_preset")["result"]
+                self.assertNotIn(MODE, document["preset"]["parameters"])
+
+                self.assertTrue(call("apply_batch", values={LEVEL: -6, MODE: True})["ok"])
+                changed = call("describe_parameters")["result"]
+                self.assertNotEqual(before, changed)
+                bad = {**document, "preset": {**document["preset"], "schema_version": 42}}
+                rejected = call("restore_preset", document=bad)
+                self.assertEqual(rejected["error"]["code"], "preset")
+                self.assertEqual(call("describe_parameters")["result"], changed)
+
+                self.assertTrue(call("restore_preset", document=document)["ok"])
+                self.assertEqual(call("describe_parameters")["result"], before)
+                self.assertEqual(call("capture_preset")["result"], document)
+                self.assertEqual(list(self.root.iterdir()), [])
 
     def test_engine_preset_interchange(self):
         desc, = self.call(command("describe_parameters"))
@@ -321,6 +418,66 @@ class ControlTest(unittest.TestCase):
         self.audio("race.wav")
         self.assertEqual(list(self.root.iterdir()), [self.root / "race.wav"])
 
+    def test_output_schemas(self):
+        try:
+            from jsonschema import Draft202012Validator
+        except ImportError:
+            self.skipTest("install jsonschema>=4 for response schema validation")
+
+        expected = None
+        for protocol in TRANSPORTS:
+            folder = self.root / (protocol or "cli")
+            folder.mkdir()
+            with self.subTest(protocol=protocol), self.session(protocol, root=folder) as call:
+                cap = call("capabilities")
+                schemas = {t["name"]: t["outputSchema"] for t in cap["result"]["tools"]}
+                validators = {}
+                for name, schema in schemas.items():
+                    self.assertEqual(schema["type"], "object")
+                    Draft202012Validator.check_schema(schema)
+                    validators[name] = Draft202012Validator(schema)
+
+                edits = {LEVEL: -12, MODE: True, "layer.1.osc.1.waveform": "Pulse"}
+                path = "Schema.SynthiaPreset"
+                replies = {
+                    "capabilities": cap,
+                    "init": call("init"),
+                    "apply_batch": call("apply_batch", values=edits),
+                    "read": call("read", id=MODE),
+                    "describe_parameters": call("describe_parameters"),
+                    "capture_preset": call("capture_preset"),
+                    "save_preset": call("save_preset", path=path),
+                    "validate_preset": call("validate_preset", path=path),
+                    "randomize": call("randomize", seed=42),
+                    "load_preset": call("load_preset", path=path),
+                }
+                doc = replies["capture_preset"]["result"]
+                replies["restore_preset"] = call("restore_preset", document=doc)
+                replies["render"] = call("render", path="note.wav", frames=8192, events=[ON, OFF])
+                self.assertEqual(replies.keys(), schemas.keys())
+                for name, reply in replies.items():
+                    self.assertTrue(reply["ok"], name)
+                    validators[name].validate(reply)
+                applied = replies["apply_batch"]["result"]
+                self.assertEqual(applied.keys(), edits.keys())
+                self.assertAlmostEqual(applied[LEVEL], edits[LEVEL], delta=1e-5)
+                self.assertIs(applied[MODE], True)
+                self.assertEqual(applied["layer.1.osc.1.waveform"], "Pulse")
+                self.assertGreater(replies["render"]["result"]["rms"], 0)
+                self.assertEqual(len(self.audio(folder / "note.wav")), 8192)
+                failed = call("apply_batch", values={LEVEL: 13})
+                self.assertEqual(failed["error"]["code"], "range")
+                validators["apply_batch"].validate(failed)
+                if expected is None:
+                    expected = replies, failed
+                self.assertEqual((replies, failed), expected)
+
+                metrics = dict(replies["render"]["result"])
+                del metrics["rms"]
+                self.assertFalse(validators["render"].is_valid({**replies["render"], "result": metrics}))
+                error = {**failed["error"], "field": 42}
+                self.assertFalse(validators["apply_batch"].is_valid({**failed, "error": error}))
+
     def test_mcp_uses_cli_contract(self):
         def rpc(i, method, **params):
             return {"jsonrpc": "2.0", "id": i, "method": method, "params": params}
@@ -355,6 +512,8 @@ class ControlTest(unittest.TestCase):
         self.assertEqual(init["result"]["protocolVersion"], "2025-11-25")
         self.assertEqual(ping["result"], {})
         self.assertEqual(listing["result"]["tools"], cli[0]["result"]["tools"])
+        for tool in listing["result"]["tools"]:
+            self.assertEqual(tool["outputSchema"]["type"], "object")
         self.assertEqual(unknown["error"]["code"], -32602)
         self.assertEqual(len(calls), len(cli))
         for i, (expected_reply, rpc_reply) in enumerate(zip(cli, calls), 5):

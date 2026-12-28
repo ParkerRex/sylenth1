@@ -8,6 +8,8 @@ Run from the repository root with Git, CMake 3.24+, Ninja, a C++20 compiler and 
 
 Default configuration fetches pinned JUCE and [nlohmann/json 3.12.0](https://github.com/nlohmann/json/releases/tag/v3.12.0) for strict JSON parsing. For an offline configure, supply both `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE` and `-DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=/absolute/path/to/json` using the respective source trees. Only SynthiaRender links the [MIT-licensed JSON library](third-party/nlohmann-json-license.txt).
 
+Install `jsonschema>=4` in the test interpreter to validate real replies against every advertised output schema. Without it, that check is skipped.
+
 If CMake reports a stale JUCE pin or source override, use a fresh build directory or reconfigure the affected directory with `-U SYNTHIA_JUCE_GIT_TAG -U FETCHCONTENT_SOURCE_DIR_JUCE -U FETCHCONTENT_FULLY_DISCONNECTED` to restore the default fetch settings.
 
 ```sh
@@ -51,14 +53,15 @@ Include `"version":1` in every call. For the CLI, put the operation name in `op`
 
 | Operation | Arguments besides version | Result |
 | --- | --- | --- |
-| `capabilities` | None | Product and preset versions, limits, file permissions and tool input schemas |
-| `describe_parameters` | None | Registry IDs, names, groups, types, physical bounds, interval, units, choices, defaults, automation and preset flags, current values |
+| `capabilities` | None | Product and preset versions, limits, file permissions and tool input and output schemas |
+| `describe_parameters` | Optional `group` | Registry IDs, names, groups, types, physical bounds, interval, units, choices, defaults, automation and preset flags, current values |
 | `read` | `id` | Current value keyed by ID |
 | `apply_batch` | Nonempty `values` map keyed by ID | Applied values after JUCE interval snapping and float conversion. The whole map must pass before any edit takes effect. Use JSON booleans, exact choice strings and physical numbers. Bounds are checked at the registry’s float precision, as in preset loading. |
 | `init` | None | Restore registry defaults |
 | `randomize` | Integer `seed` from 0 to 2147483647 | Replace the patch with a seeded native randomized state |
 | `validate_preset`, `load_preset` | `path` | Validate the [owned preset](PRESET_SCHEMA.md) envelope v1 and payload schema 2. Only load replaces the sound, starting from defaults. |
 | `capture_preset` | None | Owned patch document in memory |
+| `restore_preset` | `document` | Validate the captured object and replace the patch over Init. Returns the patch name. |
 | `save_preset` | `path`, optional `overwrite` | Write the captured sound with user metadata. Browser metadata from imported files is not preserved. |
 | `render` | `path`, `frames`, `events`, optional `tail`, `block_size`, `sample_rate`, `overwrite` | Relative artifact path, total frames, sample rate, block size, channel count, final active voice count, pre-PCM peak and RMS |
 
@@ -68,15 +71,64 @@ Use `describe_parameters` to look up exact IDs and choice strings. For example, 
 {"version":1,"op":"apply_batch","values":{"master.level_db":-12,"layer.1.osc.1.waveform":"Saw","engine.curved_envelopes":true}}
 ```
 
-A capture contains one patch. Disabled engine switches are omitted and load as off. To carry a patch into another session, use `save_preset` and `load_preset` in the same directory. `load_preset` takes a filename, so it cannot take a capture directly. Banks, DAW state and browser favorites stay outside this API.
+Use [`restore_preset`](#undo-a-patch-edit-without-files) to recall a captured object in memory. For files, keep using `save_preset` and `load_preset` with a filename. Banks, DAW state and browser favorites stay outside this API.
 
-Successful replies have `version`, `ok:true` and `result`. For example, a failed batch can return
+### Reading a reply
 
-```json
+CLI `capabilities` and MCP `tools/list` publish the same `inputSchema` and `outputSchema` for each tool. Validate the **entire CLI reply** or **MCP `result.structuredContent`** against `outputSchema`. Each schema distinguishes a successful `result` from an `error` with a code, message and field. The field can be empty for an error that concerns the whole request.
+
+For example, send these edits in order.
+
+```jsonl
+{"version":1,"op":"apply_batch","values":{"master.level_db":-12}}
+{"version":1,"op":"apply_batch","values":{"master.level_db":13}}
+```
+
+The CLI replies are also the two MCP `structuredContent` objects. The example rounds the level to −12 dB. Floating-point conversion can return a value such as `-12.000000953674316`. The second call leaves that value unchanged.
+
+```jsonl
+{"version":1,"ok":true,"result":{"master.level_db":-12.0}}
 {"version":1,"ok":false,"error":{"code":"range","field":"master.level_db","message":"outside parameter range"}}
 ```
 
+In MCP, send each edit as a `tools/call` for `apply_batch` as shown [below](#mcp-over-stdio). The first JSON-RPC result has `isError: false`, the second has `isError: true`. Both include the same reply as serialized text in `content[0].text`. A protocol failure such as an unknown tool instead produces a top-level JSON-RPC `error` (code `-32602`) with no tool result.
+
 CLI exit codes are 0 for success, 2 for usage, input, state or audio errors, 3 for file errors and 130 for an interrupted session. Ordinary request errors accumulate the highest status until EOF. A line over 1 MiB ends the session with status 2. JSON nesting is limited to 24 levels.
+
+## Find parameters by group
+
+Find `describe_parameters` in the CLI `capabilities` result or MCP `tools/list`. Its `inputSchema.properties.group.enum` lists the registry groups without downloading every parameter. For the nine engine switches, send this CLI request.
+
+```json
+{"version":1,"op":"describe_parameters","group":"engine"}
+```
+
+For MCP use `describe_parameters` with arguments `{"version":1,"group":"engine"}`. Both clients get the matching entries in registry order, with their current values. Use the returned IDs verbatim for edits. Omit `group` for the full array. An unknown or differently capitalized group returns `unknown_group` with field `group`.
+
+## Undo a patch edit without files
+
+Start either transport without `--root`. Pass the entire `capture_preset` result object as `document`, including its envelope. This Python example uses one CLI process.
+
+```python
+import json, subprocess
+
+with subprocess.Popen(["./build/headless/SynthiaRender", "--control"],
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as session:
+    def call(op, **args):
+        print(json.dumps({"version": 1, "op": op, **args}), file=session.stdin, flush=True)
+        return json.loads(session.stdout.readline())["result"]
+
+    call("apply_batch", values={"master.level_db": -12})
+    saved = call("capture_preset")
+    call("apply_batch", values={"master.level_db": -6, "engine.tracking_filter": True})
+    call("restore_preset", document=saved)
+    print(call("read", id="master.level_db"))          # -12 dB
+    print(call("read", id="engine.tracking_filter"))  # False
+```
+
+For MCP, take `result.structuredContent.result` from the capture and pass it as `params.arguments.document` alongside `version: 1`. Restore uses the same envelope v1 and payload schema 2 validation as `load_preset`. Invalid documents leave the patch unchanged. Missing parameters return to Init, including disabled engine switches omitted from the capture. This affects one offline patch only, independent of banks and DAW projects.
+
+The **whole request** must fit in 1 MiB (1,048,576 bytes) and 24 levels of nesting, including any JSON-RPC wrapper. A capture near the 1 MiB document limit may be too large to send back. Use `save_preset` and `load_preset` with a filename in a session with file access in that case.
 
 ## Note and controller timeline
 
