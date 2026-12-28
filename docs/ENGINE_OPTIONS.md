@@ -43,3 +43,11 @@ Use prewarped feedback filters and three diffusion stages per channel. At full p
 ## Matrix Room (`engine.matrix_room`)
 
 Add early stereo reflections and feed the eight delayed returns through an orthogonal mixing matrix. Damping follows project sample rate. Changing room or delay mode clears that effect’s history.
+
+## Curved Envelopes (`engine.curved_envelopes`)
+
+Use curved attack and decay segments with a quadratic release for amplitude and modulation envelopes. A voice takes the current shape on retrigger. Changing the switch during a release leaves that tail alone.
+
+## Rounded Glide (`engine.rounded_glide`)
+
+Ease the first and last tenth of a pitch slide, keeping the midpoint and arrival time. Each slide takes the current setting when it starts. Velocity glide is unchanged.

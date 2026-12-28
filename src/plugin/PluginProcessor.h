@@ -340,6 +340,8 @@ private:
         std::atomic<float>* staticChorus = nullptr;
         std::atomic<float>* diffuseDelay = nullptr;
         std::atomic<float>* matrixRoom = nullptr;
+        std::atomic<float>* curvedEnvelopes = nullptr;
+        std::atomic<float>* roundedGlide = nullptr;
         std::atomic<float>* warmDrive = nullptr;
         std::atomic<float>* portamentoMode = nullptr;
         std::atomic<float>* sync = nullptr;

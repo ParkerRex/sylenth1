@@ -119,6 +119,8 @@ private:
     float currentMidiNote = 0.0f;
     float startMidiNote = 0.0f;
     float targetMidiNote = 0.0f;
+    bool roundedGlide = false;
+    bool curvedEnvelopes = false;
     int glideSamples = 0;
     int glideTotalSamples = 0;
     float randomOnNote = 0.0f;

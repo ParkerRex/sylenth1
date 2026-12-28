@@ -640,6 +640,8 @@ struct SynthParameters
     float tempoBpm = 128.0f;
     bool fourierWaves = false;
     bool spreadUnison = false;
+    bool curvedEnvelopes = false;
+    bool roundedGlide = false;
 };
 
 struct PatchCostEstimate

@@ -30,9 +30,9 @@ LfoShape toLfoShape(LfoShapeChoice choice) noexcept
     return LfoShape::SawDown;
 }
 
-EnvelopeSettings toEnvelopeSettings(EnvelopeParameters parameters) noexcept
+EnvelopeSettings toEnvelopeSettings(EnvelopeParameters parameters, bool curved) noexcept
 {
-    return { parameters.attackMs, parameters.decayMs, parameters.sustain, parameters.releaseMs };
+    return { parameters.attackMs, parameters.decayMs, parameters.sustain, parameters.releaseMs, curved };
 }
 
 float syncDivisionBeats(int division) noexcept
@@ -180,6 +180,9 @@ void Voice::noteOn(int note, float normalizedVelocity, float randomValue,
     startMidiNote = previousNote;
     targetMidiNote = static_cast<float>(note);
     currentMidiNote = previousNote;
+    roundedGlide = parameters.roundedGlide;
+    if (shouldRetrigger)
+        curvedEnvelopes = parameters.curvedEnvelopes;
     const auto glideMs = std::clamp(parameters.glideMs, 0.0f, 2000.0f);
     glideTotalSamples = shouldGlide && glideMs > 0.0f
         ? std::max(1, static_cast<int>(std::round(glideMs * static_cast<float>(sampleRate) * 0.001f)))
@@ -321,7 +324,7 @@ void Voice::syncModulatorConfig(const SynthParameters& parameters) noexcept
 {
     for (std::size_t part = 0; part < partAmpEnvelopes.size(); ++part)
     {
-        partAmpEnvelopes[part].setSettings(toEnvelopeSettings(parameters.layers[part].ampEnv));
+        partAmpEnvelopes[part].setSettings(toEnvelopeSettings(parameters.layers[part].ampEnv, curvedEnvelopes));
         auto settings = parameters.layers[part].filter;
         settings.warmDrive = parameters.filterControl.warmDrive;
         settings.selfOscillation = true;
@@ -334,10 +337,10 @@ void Voice::syncModulatorConfig(const SynthParameters& parameters) noexcept
         preparedPartFilters[part] = settings;
         for (auto& channel : partFilters[part]) channel.prepareBlock(settings);
     }
-    modEnvelope.setSettings(toEnvelopeSettings(parameters.modEnv));
+    modEnvelope.setSettings(toEnvelopeSettings(parameters.modEnv, curvedEnvelopes));
     lfo.setPhaseDegrees(parameters.lfo.phaseDegrees);
     lfo.setSteps(parameters.lfo.steps.data(), parameters.lfo.stepCount, parameters.lfo.stepSmooth);
-    modEnvelope2.setSettings(toEnvelopeSettings(parameters.modEnv2));
+    modEnvelope2.setSettings(toEnvelopeSettings(parameters.modEnv2, curvedEnvelopes));
     const auto rate = [&parameters](const LfoParameters& settings, float tempo) noexcept {
         return settings.free || !parameters.sync ? settings.rateHz
                                                  : tempo / (60.0f * syncDivisionBeats(settings.syncDivision));
@@ -541,7 +544,12 @@ float Voice::processGlide(const SynthParameters& parameters) noexcept
     const auto phase = glideTotalSamples <= 1
         ? 1.0f
         : clampUnitFast(static_cast<float>(glideSamples) / static_cast<float>(glideTotalSamples - 1));
-    currentMidiNote = startMidiNote + (targetMidiNote - startMidiNote) * phase;
+    // Round the first and last tenth of the slide, keeping a constant
+    // pitch speed in between, with the same midpoint and arrival time.
+    const auto edge = std::min(phase, 1.0f - phase);
+    const auto glideRamp = edge < 0.1f ? 5.0f * edge * edge : edge - 0.05f;
+    const auto glide = phase <= 0.5f ? glideRamp / 0.9f : 1.0f - glideRamp / 0.9f;
+    currentMidiNote = startMidiNote + (targetMidiNote - startMidiNote) * (roundedGlide ? glide : phase);
     if (glideSamples < glideTotalSamples - 1)
         ++glideSamples;
     else

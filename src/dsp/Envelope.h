@@ -17,6 +17,7 @@ struct EnvelopeSettings
     float decayMs = 300.0f;
     float sustain = 0.8f;
     float releaseMs = 200.0f;
+    bool curved = false;
 };
 
 class Envelope
@@ -44,6 +45,9 @@ private:
     int sustainSamplesRemaining = 0;
     float releaseStart = 0.0f;
     float releaseSamplesElapsed = 0.0f;
+    float segmentElapsed = 0.0f;
+    float attackSamples = 1.0f;
+    float decaySamples = 1.0f;
     float attackIncrement = 1.0f;
     float decayDecrement = 1.0f;
     float releaseSamples = 1.0f;

@@ -619,6 +619,8 @@ void SynthAudioProcessor::cacheParameterPointers()
     nativeRaw.staticChorus = get("engine.static_chorus");
     nativeRaw.diffuseDelay = get("engine.diffuse_delay");
     nativeRaw.matrixRoom = get("engine.matrix_room");
+    nativeRaw.curvedEnvelopes = get("engine.curved_envelopes");
+    nativeRaw.roundedGlide = get("engine.rounded_glide");
     nativeRaw.warmDrive = get("filter_control.warm_drive");
     nativeRaw.portamentoMode = get("voice.portamento_mode");
     nativeRaw.sync = get("global.sync");
@@ -883,6 +885,8 @@ synth::SynthParameters SynthAudioProcessor::readParameters(float tempoBpm, bool 
     snapshot.fx.staticChorus = value(nativeRaw.staticChorus, 0.0f) >= 0.5f;
     snapshot.fx.diffuseDelay = value(nativeRaw.diffuseDelay, 0.0f) >= 0.5f;
     snapshot.fx.matrixRoom = value(nativeRaw.matrixRoom, 0.0f) >= 0.5f;
+    snapshot.curvedEnvelopes = value(nativeRaw.curvedEnvelopes, 0.0f) >= 0.5f;
+    snapshot.roundedGlide = value(nativeRaw.roundedGlide, 0.0f) >= 0.5f;
     snapshot.filterControl.warmDrive = value(nativeRaw.warmDrive, 1.0f) >= 0.5f;
     snapshot.portamentoMode = static_cast<synth::PortamentoMode>(static_cast<int>(value(nativeRaw.portamentoMode, 0.0f)));
     snapshot.sync = value(nativeRaw.sync, 0.0f) >= 0.5f;

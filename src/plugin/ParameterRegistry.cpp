@@ -435,6 +435,10 @@ std::vector<ParameterSpec> buildSpecs()
     specs.back().auVersionHint = 5;
     specs.push_back(boolParam("engine.matrix_room", "Matrix Room", "engine", false));
     specs.back().auVersionHint = 5;
+    specs.push_back(boolParam("engine.curved_envelopes", "Curved Envelopes", "engine", false));
+    specs.back().auVersionHint = 5;
+    specs.push_back(boolParam("engine.rounded_glide", "Rounded Glide", "engine", false));
+    specs.back().auVersionHint = 5;
     return specs;
 }
 } // namespace

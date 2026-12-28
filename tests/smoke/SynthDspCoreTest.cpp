@@ -1,3 +1,4 @@
+#include "../../src/dsp/Envelope.h"
 #include "../../src/dsp/ExactComparison.h"
 #include "NativeArchitectureTests.h"
 #include "NativeArpEffectsTests.h"
@@ -2223,6 +2224,62 @@ bool testPingPongRouting()
 }
 
 
+bool testRoundedGlide()
+{
+    synth::SynthParameters p;
+    p.voiceMode = synth::VoiceMode::MonoLegato;
+    p.polyphony = p.unisonCount = 1;
+    p.glideMs = 100.0f;
+    p.roundedGlide = true;
+    synth::SynthEngine engine;
+    engine.prepare(48000.0, 1);
+    engine.setParameters(p);
+    engine.noteOn(60, 0.5f);
+    processSamples(engine, 32);
+    engine.noteOn(72, 0.5f);
+    processSamples(engine, 240);
+    const auto start = firstActiveSnapshot(engine).effectiveMidiNote;
+    p.roundedGlide = false;
+    engine.setParameters(p);
+    processSamples(engine, 2160);
+    const auto middle = firstActiveSnapshot(engine).effectiveMidiNote;
+    processSamples(engine, 2160);
+    const auto end = firstActiveSnapshot(engine).effectiveMidiNote;
+    processSamples(engine, 240);
+    return start > 60.1f && start < 60.25f && std::abs(middle - 66.0f) < 0.01f
+        && end > 71.75f && end < 71.9f && std::abs(firstActiveSnapshot(engine).effectiveMidiNote - 72.0f) < 0.001f;
+}
+
+bool testCurvedEnvelopeTiming()
+{
+    synth::Envelope env;
+    env.prepare(48000.0);
+    env.setSettings({ 100.0f, 100.0f, 0.4f, 100.0f, true });
+    env.noteOn();
+    const auto advance = [&] {
+        for (int i = 0; i < 2400; ++i)
+            env.process();
+        return env.getValue();
+    };
+    if (advance() < 0.55f || !synth::exactlyEqual(advance(), 1.0f) || advance() >= 0.7f || !synth::exactlyEqual(advance(), 0.4f))
+        return false;
+    env.noteOff();
+    if (std::abs(advance() - 0.1f) > 0.0001f)
+        return false;
+    env.setSettings({ 100.0f, 100.0f, 0.4f, 200.0f, true });
+    const auto level = env.process();
+    if (std::abs(level - 0.1f) > 0.001f)
+        return false;
+    env.noteOn();
+    if (std::abs(env.process() - level) > 0.001f)
+        return false;
+    env.noteOff();
+    for (int i = 0; i < 9600; ++i)
+        env.process();
+    return !env.isActive() && synth::exactlyEqual(env.getValue(), 0.0f);
+}
+
+
 bool testFxDelaySyncAndTail()
 {
     synth::FxChain fx;
@@ -2911,6 +2968,12 @@ int main()
     if (!testPingPongRouting())
     {
         std::cerr << "PingPongRouting regression.\n";
+        return 1;
+    }
+
+    if (!testRoundedGlide() || !testCurvedEnvelopeTiming())
+    {
+        std::cerr << "CurvedEnvelopeTiming regression.\n";
         return 1;
     }
 
