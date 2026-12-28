@@ -261,6 +261,62 @@ bool rejectedOverwritePreservesPreset()
         && parameterMatches(processor, "transmod.5.source", static_cast<float>(synth::ModSource::Velocity));
 }
 
+bool engineModeStateRecall()
+{
+    juce::TemporaryFile map(".json");
+    SynthAudioProcessor processor(map.getFile().getFullPathName().toStdString());
+    if (!writeParameter(processor, "master.level_db", -17.0f))
+        return false;
+
+    // Model the original 742-parameter session without any new engine keys.
+    auto legacy = processor.getValueTreeState().copyState();
+    int modeCount = 0;
+    for (const auto& spec : synth::getParameterSpecs())
+    {
+        if (spec.group != "engine")
+            continue;
+        ++modeCount;
+        auto node = legacy.getChildWithProperty("id", juce::String(spec.id));
+        if (!node.isValid() || !writeParameter(processor, spec.id.c_str(), 1.0f))
+            return false;
+        legacy.removeChild(node, nullptr);
+    }
+    auto xml = legacy.createXml();
+    if (!xml || modeCount == 0 || legacy.getNumChildren() != 742)
+        return false;
+    juce::MemoryBlock oldState, enabled;
+    juce::AudioProcessor::copyXmlToBinary(*xml, oldState);
+    processor.getStateInformation(enabled);
+
+    auto checkModes = [&](float expected) {
+        for (const auto& spec : synth::getParameterSpecs())
+            if (spec.group == "engine" && !parameterMatches(processor, spec.id.c_str(), expected))
+                return false;
+        return parameterMatches(processor, "master.level_db", -17.0f);
+    };
+    if (!writeParameter(processor, "master.level_db", -6.0f))
+        return false;
+    processor.setStateInformation(oldState.getData(), static_cast<int>(oldState.getSize()));
+    if (!checkModes(0.0f))
+        return false;
+
+    // Host state keeps every switch, including explicit false values.
+    juce::MemoryBlock disabled;
+    processor.getStateInformation(disabled);
+    auto saved = juce::AudioProcessor::getXmlFromBinary(disabled.getData(), static_cast<int>(disabled.getSize()));
+    if (!saved)
+        return false;
+    const auto tree = juce::ValueTree::fromXml(*saved);
+    for (const auto& spec : synth::getParameterSpecs())
+        if (!tree.getChildWithProperty("id", juce::String(spec.id)).isValid())
+            return false;
+    processor.setStateInformation(enabled.getData(), static_cast<int>(enabled.getSize()));
+    if (!checkModes(1.0f))
+        return false;
+    processor.setStateInformation(disabled.getData(), static_cast<int>(disabled.getSize()));
+    return checkModes(0.0f);
+}
+
 bool restoreDiscardsOldMappedControllers()
 {
     juce::TemporaryFile map(".json"), preset(".SynthiaPreset");
@@ -1084,6 +1140,7 @@ int main()
     check(recoverKeyboardArpLatch(false), "keyboard all-sound-off preserves host arp pitches");
     check(recoverKeyboardArpLatch(true), "keyboard overflow preserves host arp pitches");
     check(rejectedOverwritePreservesPreset(), "rejected overwrite preserves preset bytes and reloadability");
+    check(engineModeStateRecall(), "engine mode host state migration and recall");
     check(restoreDiscardsOldMappedControllers(), "restore cancels stale CC while accepting fresh input");
     check(queuedControllerKeepsOriginalTarget(), "queued CC cannot move to a new MIDI target");
     check(sharedMidiMapPreservesOtherInstances(), "MIDI Learn and Forget preserve other instances' mappings");
