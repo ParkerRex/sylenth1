@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 from pathlib import Path
 import signal
 import struct
@@ -42,8 +43,8 @@ class ControlTest(unittest.TestCase):
         self.root = Path(folder.name)
         self.cli = [RENDERER, "--control", "--root", self.root]
 
-    def call(self, *requests, code=0, options=()):
-        p = subprocess.run([*self.cli, *options], input=lines(requests), capture_output=True,
+    def call(self, *requests, code=0, options=(), renderer=None):
+        p = subprocess.run([renderer or self.cli[0], *self.cli[1:], *options], input=lines(requests), capture_output=True,
                            text=True, timeout=60, cwd=self.root)
         self.assertEqual(p.returncode, code, p.stderr + p.stdout[:500])
         responses = [json.loads(line) for line in p.stdout.splitlines()]
@@ -98,6 +99,60 @@ class ControlTest(unittest.TestCase):
         self.call(command("apply_batch", values={"fx.phaser_feedback": 0.95, "fx.chorus_depth_ms": 0.1}))
         bad = [batch(1e100), batch(-1e100), command("apply_batch", values={"fx.phaser_feedback": 0.951})]
         self.assertFalse(any(r["ok"] for r in self.call(*bad, code=2)))
+
+    def test_engine_preset_interchange(self):
+        desc, = self.call(command("describe_parameters"))
+        modes = {p["id"] for p in desc["result"] if p["group"] == "engine"}
+        self.assertIn("engine.tracking_filter", modes)
+
+        def toggle(value):
+            return command("apply_batch", values=dict.fromkeys(modes, value))
+
+        capture = command("capture_preset")
+        enabled = "Enabled.SynthiaPreset"
+        portable = "Portable.SynthiaPreset"
+        _, _, _, off, _ = self.call(
+            toggle(True), command("save_preset", path=enabled), toggle(False), capture,
+            command("save_preset", path=portable))
+        active = json.loads((self.root / enabled).read_text())["preset"]["parameters"]
+        self.assertEqual({k: active[k] for k in modes}, dict.fromkeys(modes, True))
+        self.assertEqual(off["result"], json.loads((self.root / portable).read_text()))
+        self.assertTrue(modes.isdisjoint(off["result"]["preset"]["parameters"]))
+
+        # A missing switch resets to its default even over an enabled session.
+        _, on, _, cleared = self.call(command("load_preset", path=enabled), capture,
+                                      command("load_preset", path=portable), capture)
+        self.assertEqual(on["result"]["preset"]["parameters"], active)
+        self.assertEqual(cleared, off)
+        _, _, mixed = self.call(toggle(True), command("apply_batch", values={"engine.tracking_filter": False}), capture)
+        partial = mixed["result"]["preset"]["parameters"]
+        self.assertNotIn("engine.tracking_filter", partial)
+        self.assertTrue(all(partial[k] for k in modes - {"engine.tracking_filter"}))
+
+        # Unknown IDs are errors even when false. A failed load must be atomic.
+        invalid = off["result"]
+        invalid["preset"]["parameters"]["engine.unknown_option"] = False
+        (self.root / "Invalid.SynthiaPreset").write_text(json.dumps(invalid))
+        _, before, error, after = self.call(
+            toggle(True), capture, command("load_preset", path="Invalid.SynthiaPreset"), capture, code=2)
+        self.assertIn("unknown parameter id", error["error"]["message"])
+        self.assertEqual(before, after)
+
+    @unittest.skipUnless(os.environ.get("SYNTHIA_LEGACY_RENDERER"), "supply the 3710eba renderer for interchange")
+    def test_previous_renderer_round_trip(self):
+        legacy = Path(os.environ["SYNTHIA_LEGACY_RENDERER"]).resolve()
+        source, saved = "Old.SynthiaPreset", "New.SynthiaPreset"
+        _, _, original = self.call(batch(-13), command("save_preset", path=source),
+                                    command("capture_preset"), renderer=legacy)
+        original_values = original["result"]["preset"]["parameters"]
+        self.assertEqual(len(original_values), 742)
+        self.call(command("apply_batch", values={"engine.tracking_filter": True}),
+                  command("load_preset", path=source), command("save_preset", path=saved),
+                  render("new.wav"))
+        _, restored, _ = self.call(command("load_preset", path=saved), command("capture_preset"),
+                                   render("old.wav"), renderer=legacy)
+        self.assertEqual(restored["result"]["preset"]["parameters"], original_values)
+        self.assertEqual(self.audio("new.wav"), self.audio("old.wav"))
 
     def test_oversize_recapture_preserves_destination(self):
         path = "Keep.SynthiaPreset"
