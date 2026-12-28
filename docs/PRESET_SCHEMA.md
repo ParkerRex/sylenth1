@@ -101,6 +101,12 @@ The catalog includes shared pitch/cutoff/level/pan routes and 38 native destinat
 
 Advanced physical depths remain available as `transmod.N.native.<target_parameter_id>`. These add to the two visible route amounts. The optional `mod_slots` JSON objects use registered source/scaler choice strings, `depth_domain` (`Physical` or `Normalized`), and a `depths` map keyed by native destination parameter IDs or the shared routing aliases `osc.pitch_semitones`, `filter.cutoff_semitones`, `amp.level_db`, `amp.pan`. A shared alias describes modulation without inventing a nonexistent base knob. Runtime route writes can replace existing destinations or retain them explicitly. Clearing a slot removes its source and physical depths.
 
+## Optional level-balanced copies
+
+Run `python3 scripts/balance-factory-levels.py --renderer ./build/SynthiaRender` to measure the repository’s owned factory sounds. Add `--output /path/to/new-folder` to export separate copies. The parent must exist. Existing output folders and destinations inside the factory bank are refused. Use the ordinary preset loader to choose a copy. The tool leaves Init, factory files, saved sessions and the default startup level alone.
+
+The tool renders three isolated notes per patch (MIDI 48, 60 and 72, velocity 96) at 48 kHz, each held for 750 ms followed by 500 ms of release. It aims for the bank’s median stereo RMS over these probes by changing Master Volume only. Boosts are capped at 6 dB. Each adjusted copy is loaded and measured again, with a measured peak limit of −6 dBFS for these probes. Other notes, velocities, stacked voices and longer effects tails may produce higher peaks. The measurements are a starting point for browsing. They do not limit playback.
+
 ## MIDI Learn and UI Performance
 
 Per-control Learn, Cancel and Forget use the processor's MIDI assignment API. Learned CC maps remain in `~/Music/ParkerX/synthia/MidiControllerMap.json`, with `schema_version: 1` and `mappings` records containing `cc` and `parameter_id`. Each CC controls one automatable parameter and each parameter has one learned CC. Sustain and safety CCs are reserved. The map is published as fixed atomic indices; learned values are applied through the control timer.
