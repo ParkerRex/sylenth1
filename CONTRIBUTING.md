@@ -38,7 +38,7 @@ Read the relevant skill explicitly; the repository requirements and user authori
 
 ## Platform contributions
 
-macOS remains the current target (AU, VST3, Standalone). Linux and Windows ports are welcome; these are proposed targets, not supported releases. Prefer shared C++20/JUCE code and narrowly scoped platform-specific build or resource handling. Keep the existing parameter IDs, preset/state schema, realtime rules, and macOS formats intact. Avoid introducing a separate DSP engine or copying proprietary material for a port.
+macOS remains the current target (AU, VST3, Standalone). Linux builds an [experimental VST3](docs/BUILD_RELEASE.md#experimental-linux-vst3). Help verify it in [REAPER](https://github.com/ParkerRex/sylenth1/issues/72). Windows portability work is welcome. Neither platform is a qualified release. Prefer shared C++20/JUCE code and narrowly scoped platform-specific build or resource handling. Keep the existing parameter IDs, preset/state schema, realtime rules, and macOS formats intact. Avoid introducing a separate DSP engine or copying proprietary material for a port.
 
 For a portability PR, provide:
 - OS/distribution version, CPU architecture, compiler, CMake and JUCE version; exact configure/build commands, including system dependency installation when relevant.
@@ -50,7 +50,7 @@ Keep changes reviewable as source, not opaque binaries or build directories. A s
 
 ## Build and verify your change
 
-Native development uses macOS, Xcode Command Line Tools, CMake 3.24 or newer, a C++20 compiler, and Python 3. CMake fetches pinned JUCE 8.0.18-security; pass `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE` to use a local checkout.
+Start with the [build prerequisites for your platform](README.md#build-locally). For CLI or MCP changes, the [renderer-only build and test](docs/AGENT_CONTROL.md#build-and-try-it) is a quick first check. For the full suite, run from the repository root with a display available for editor tests.
 
 ```sh
 cmake -S . -B build -DSYNTHIA_ENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Debug
@@ -68,7 +68,7 @@ CMAKE_BUILD_PARALLEL_LEVEL=6 scripts/check-quality.sh
 
 For documentation-only changes, check the edited links and command paths and run `git diff --check`. A build is unnecessary when executable behavior did not change. Keep build outputs, generated reports, and WAVs under `build/`.
 
-UI changes need inspected captures of the affected states; use [the screenshot guide](docs/SCREENSHOTS.md). Plugin-facing changes also need current Ableton AU/VST3 checks described in [VALIDATION.md](docs/VALIDATION.md). Record the tested binary, host environment, and missing checks. If you cannot run a host check, say so in the PR. Historical evidence and unit tests do not replace that check.
+UI changes need inspected captures of the affected states; use [the screenshot guide](docs/SCREENSHOTS.md). For plugin changes, follow the [macOS Ableton checks](docs/VALIDATION.md#host-integration) and the [Linux VST3 procedure](docs/BUILD_RELEASE.md#experimental-linux-vst3) as applicable. Record the tested binary, host environment, and missing checks. If you cannot run a host check, say so in the PR. Historical evidence and unit tests do not replace that check.
 
 ## Commit and prepare the PR
 
@@ -114,7 +114,7 @@ gh pr create --repo ParkerRex/sylenth1 --base master --head YOUR_USERNAME:YOUR_B
 
 Replace both placeholders; `YOUR_BRANCH` is the branch you pushed, including its `codex/` prefix. The command opens GitHub's creation form. Submit it as a normal pull request when the required evidence is available. If material validation cannot be completed, a draft is allowed only with the owner's authorization; state the exact blocker, and do not mark it ready or merge before proof.
 
-Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md). Keep the description short and concrete:
+Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md). Tag @ParkerRex in the description and link the issue if applicable. Keep it short and concrete.
 
 - **Summary:** describe the problem, resulting behavior, cause, and relevant source location. For bug fixes, give repeatable reproduction steps against a named baseline commit. Claim baseline failure only when you observed it; otherwise state the missing evidence.
 - **Test plan:** list the exact commands run and their results, with pass counts when available. Name the tested revision, environment, failures, skips, and material limits. Use checked boxes only for verification you completed. Include inspected screenshots for UI changes and host evidence for plugin-facing changes.

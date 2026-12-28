@@ -169,9 +169,11 @@ Python's standard library.
 
 ### Local control
 
-Follow the [renderer-only build and example](AGENT_CONTROL.md). Run `python3 tests/tools/AgentControlTest.py build/SynthiaRender -v` or select `SynthiaAgentControl` in CTest. The test launches both stdio entry points from a temporary directory. It checks registry discovery, rejected batches, preset recall, a −12 dB gain change, identical PCM across repeats and two block sizes, sample-offset panic, note release, sustain, resource limits, exclusive writes and interruption. The MCP fixture compares structured results and WAV bytes with the CLI.
+Follow the [renderer-only build and example](AGENT_CONTROL.md). Run `python3 tests/tools/AgentControlTest.py build/headless/SynthiaRender -v` or select `SynthiaAgentControl` in CTest. The test launches both stdio entry points from a temporary directory. It checks registry discovery, rejected batches, preset recall, a −12 dB gain change, identical PCM across repeats and two block sizes, sample-offset panic, note release, sustain, resource limits, exclusive writes and interruption. The MCP fixture compares structured results and WAV bytes with the CLI.
 
-A clean arm64 renderer build on macOS 27.2.1 with Apple Clang 21.0.0, CMake 4.4.5, JUCE 8.0.18-security and nlohmann/json 3.12.0 passed these checks. This evidence covers offline control only. Linux, Windows and live DAW behavior remain unverified for this change.
+The optional interchange test needs `SYNTHIA_LEGACY_RENDERER` set to the absolute path of a separate renderer built from `3710eba`. Without it the Python suite reports a skip even when CTest passes.
+
+[#93](https://github.com/ParkerRex/sylenth1/pull/93) reports the original control suite passing on macOS 27.2.1 arm64 with Apple Clang 21.0.0, CMake 4.4.5, JUCE 8.0.18-security and nlohmann/json 3.12.0. This evidence covers offline control only. It establishes no cross-platform PCM or DAW result.
 
 ### Native suites
 
@@ -182,9 +184,9 @@ local behavior, current host execution and distribution proof remain separate.
 Current commands:
 
 ```bash
-cmake -S . -B build -DSYNTHIA_ENABLE_TESTS=ON
+cmake -S . -B build -DSYNTHIA_ENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --config Debug
-ctest --test-dir build --output-on-failure
+ctest --test-dir build -C Debug --output-on-failure
 ./build/SynthiaRender --smoke --output build/reports/smoke.json
 ./build/SynthiaRender --list-parameters --output build/reports/parameters.json
 ./build/SynthiaRender --validate-presets presets/factory --output build/reports/presets.json
