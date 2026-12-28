@@ -53,7 +53,7 @@ Program-change MIDI and UI program selection publish bounded requests. Bank edit
 
 `ParameterRegistry` is the canonical list. The processor caches its atomic values and builds `SynthParameters` snapshots. Current native Init and source-owned factory files use that same contract. Current host-state and program-bank round trips must be self-contained and tested; no old-Synthia preservation layer is required.
 
-The program bank has four sub-banks of 128 slots. MIDI program changes use the original first-128-program behavior. Program edits and reset baselines must survive selection changes and host restore. The owned Synthia bank format does not imply support for proprietary original-plugin bank files.
+The program bank has four sub-banks of 128 slots. MIDI program changes use the original first-128-program behavior. Program edits and reset baselines must survive selection changes and host restore. Host snapshots keep the top-level active state complete. Within the embedded bank, program values and reset baselines omit exact registry defaults. Recall expands both using the same registry, so changing a default requires a migration for sparse states. Standalone bank export still writes full sounds. The owned Synthia bank format does not imply support for proprietary original-plugin bank files.
 
 See `PRESET_SCHEMA.md` for the implemented versioned format and error rules.
 
