@@ -1,9 +1,9 @@
 #include "Voice.h"
+#include "../dsp/ExactComparison.h"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <functional>
 
 namespace synth
 {
@@ -396,11 +396,11 @@ StereoFrame Voice::renderNative(const SynthParameters& parameters, const LfoFram
         nativeLfo2PhaseOffset -= std::floor(nativeLfo2PhaseOffset);
         lfo2.setNormalizedPhase(monoLfo2Value->phase + nativeLfo2PhaseOffset);
     }
-    const auto lfoValue = clampFast((monoLfoValue == nullptr ? lfo.process() : (nativeLfo1PhaseOffset == 0.0f ? monoLfoValue->value : lfo.getValue()))
+    const auto lfoValue = clampFast((monoLfoValue == nullptr ? lfo.process() : (exactlyEqual(nativeLfo1PhaseOffset, 0.0f) ? monoLfoValue->value : lfo.getValue()))
                                             * clampFast(parameters.lfo.gain + destination(NativeModDestination::Lfo1Gain), 0.0f, 2.0f)
                                         + parameters.lfo.offset + destination(NativeModDestination::Lfo1Offset),
                                     -2.0f, 2.0f);
-    nativeLfo2Value = clampFast((monoLfo2Value == nullptr ? lfo2.process() : (nativeLfo2PhaseOffset == 0.0f ? monoLfo2Value->value : lfo2.getValue()))
+    nativeLfo2Value = clampFast((monoLfo2Value == nullptr ? lfo2.process() : (exactlyEqual(nativeLfo2PhaseOffset, 0.0f) ? monoLfo2Value->value : lfo2.getValue()))
                                         * clampFast(parameters.lfo2.gain + destination(NativeModDestination::Lfo2Gain), 0.0f, 2.0f)
                                     + parameters.lfo2.offset + destination(NativeModDestination::Lfo2Offset),
                                 -2.0f, 2.0f);
@@ -463,7 +463,7 @@ StereoFrame Voice::renderNative(const SynthParameters& parameters, const LfoFram
         const auto levelDb = layer.levelDb + clampFast(nativeModulation[layerOffset], -24.0f, 24.0f)
             + lastTransModSums.ampLevelDb;
         auto& balance = balances[part];
-        if (!std::equal_to<float> {}(levelDb, balance.levelDb))
+        if (!exactlyEqual(levelDb, balance.levelDb))
         {
             balance.gain = levelDb <= -48.0f ? 0.0f : decibelsToGain(levelDb);
             balance.levelDb = levelDb;
@@ -471,7 +471,7 @@ StereoFrame Voice::renderNative(const SynthParameters& parameters, const LfoFram
         const auto gain = ampValues[part] * (0.35f + 0.65f * glidedVelocity) * balance.gain;
         const auto pan = clampFast(layer.pan + nativeModulation[layerOffset + 1] + lastTransModSums.pan, -1.0f, 1.0f);
         // A stereo balance preserves the independently rendered channels at center.
-        if (!std::equal_to<float> {}(pan, balance.pan))
+        if (!exactlyEqual(pan, balance.pan))
         {
             balance.left = pan >= 1.0f ? 0.0f : (pan > 0.0f ? std::cos(pan * halfPi) : 1.0f);
             balance.right = pan <= -1.0f ? 0.0f : (pan < 0.0f ? std::cos(-pan * halfPi) : 1.0f);

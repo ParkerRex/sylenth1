@@ -1,3 +1,4 @@
+#include "../../src/dsp/ExactComparison.h"
 #include "../../src/dsp/Envelope.h"
 #include "../../src/dsp/Lfo.h"
 #include "../../src/dsp/SynthEngine.h"
@@ -27,7 +28,7 @@ bool testEnvelope()
     for (int i = 0; i < 12; ++i)
         env.process();
 
-    return !env.isActive() && env.getValue() == 0.0f;
+    return !env.isActive() && synth::exactlyEqual(env.getValue(), 0.0f);
 }
 
 bool testReleaseAutomation()
@@ -59,7 +60,7 @@ bool testReleaseAutomation()
             if (env.process() > before)
                 return false;
         }
-        if (env.isActive() || env.getValue() != 0.0f)
+        if (env.isActive() || !synth::exactlyEqual(env.getValue(), 0.0f))
             return false;
     }
     return true;
@@ -85,13 +86,13 @@ bool testHeldSustainAutomation()
                     || std::abs(value - target) > std::abs(previous - target))
                     return false;
             }
-            if (env.getStage() != synth::EnvelopeStage::Sustain || env.getValue() != target)
+            if (env.getStage() != synth::EnvelopeStage::Sustain || !synth::exactlyEqual(env.getValue(), target))
                 return false;
         }
         env.noteOff();
         for (int i = 0; i < rate / 100; ++i)
             env.process();
-        if (env.isActive() || env.getValue() != 0.0f)
+        if (env.isActive() || !synth::exactlyEqual(env.getValue(), 0.0f))
             return false;
     }
     return true;
@@ -216,7 +217,7 @@ bool testForcedStopFadeNormalizationWeight()
         return false;
 
     voice.renderSample(parameters);
-    return !voice.isActive() && voice.normalizationPowerWeight() == 0.0f;
+    return !voice.isActive() && synth::exactlyEqual(voice.normalizationPowerWeight(), 0.0f);
 }
 
 bool testUnisonAndSustain()

@@ -1,3 +1,4 @@
+#include "../../src/dsp/ExactComparison.h"
 #include "../../src/dsp/SynthEngine.h"
 
 #include <cmath>
@@ -9,7 +10,7 @@ int main()
     synth::SynthEngine engine;
     engine.prepare(44100.0, 128);
 
-    if (engine.getSampleRate() != 44100.0)
+    if (!synth::exactlyEqual(engine.getSampleRate(), 44100.0))
     {
         std::cerr << "Unexpected sample rate.\n";
         return 1;
@@ -31,7 +32,7 @@ int main()
         return 1;
     }
 
-    if (stats.peak != 0.0f)
+    if (!synth::exactlyEqual(stats.peak, 0.0f))
     {
         std::cerr << "Silent foundation engine produced non-zero output.\n";
         return 1;
@@ -39,7 +40,7 @@ int main()
 
     for (float sample : left)
     {
-        if (sample != 0.0f || !std::isfinite(sample))
+        if (!synth::exactlyEqual(sample, 0.0f) || !std::isfinite(sample))
         {
             std::cerr << "Left buffer was not cleared.\n";
             return 1;
@@ -48,7 +49,7 @@ int main()
 
     for (float sample : right)
     {
-        if (sample != 0.0f || !std::isfinite(sample))
+        if (!synth::exactlyEqual(sample, 0.0f) || !std::isfinite(sample))
         {
             std::cerr << "Right buffer was not cleared.\n";
             return 1;

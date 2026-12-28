@@ -1,9 +1,9 @@
 #include "FxChain.h"
+#include "../ExactComparison.h"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <functional>
 
 namespace synth
 {
@@ -154,7 +154,7 @@ float fxTailLengthSeconds(const SynthParameters& parameters) noexcept
     // Serial effects can excite each other's tails; bounds therefore add.
     const auto phaserTail = fx.phaserEnabled && fx.phaserMix > 0.0f ? 2.0f : 0.0f;
     const auto distortionTail = fx.saturationEnabled && fx.saturationMix > 0.0f ? 0.002f : 0.0f;
-    const auto eqTail = fx.eqEnabled && (fx.eqLowGainDb != 0.0f || fx.eqHighGainDb != 0.0f) ? 0.5f : 0.0f;
+    const auto eqTail = fx.eqEnabled && (!exactlyEqual(fx.eqLowGainDb, 0.0f) || !exactlyEqual(fx.eqHighGainDb, 0.0f)) ? 0.5f : 0.0f;
     return delayTail + reverbTail + chorusTail + phaserTail + distortionTail + eqTail;
 }
 
@@ -405,7 +405,7 @@ void FxChain::prepareControls(const SynthParameters& parameters) noexcept
         mixTargets[i] = target;
         if (!controlsInitialized)
             mixStates[i] = target;
-        else if (!std::equal_to<float> {}(target, mixStates[i]))
+        else if (!exactlyEqual(target, mixStates[i]))
             movingControls |= 1u << i;
     }
     controlsInitialized = true;
@@ -436,7 +436,7 @@ FxStereoFrame FxChain::processPrepared(FxStereoFrame input, const SynthParameter
     {
         const auto i = static_cast<std::size_t>(std::countr_zero(mask));
         smooth(mixTargets[i], mixStates[i]);
-        if (std::equal_to<float> {}(mixStates[i], mixTargets[i]))
+        if (exactlyEqual(mixStates[i], mixTargets[i]))
             movingControls &= ~(1u << i);
     }
     auto output = processSaturation(input, parameters);
@@ -598,12 +598,12 @@ void FxChain::updateCompressorCoefficients(const FxParameters& parameters) noexc
 {
     const auto attack = std::clamp(finiteOrZero(parameters.compressorAttackMs), 0.1f, 500.0f);
     const auto release = std::clamp(finiteOrZero(parameters.compressorReleaseMs), 1.0f, 2000.0f);
-    if (attack != cachedAttackMs)
+    if (!exactlyEqual(attack, cachedAttackMs))
     {
         cachedAttackMs = attack;
         compressorAttackCoefficient = 1.0f - std::exp(-1.0f / (attack * 0.001f * static_cast<float>(sampleRate)));
     }
-    if (release != cachedReleaseMs)
+    if (!exactlyEqual(release, cachedReleaseMs))
     {
         cachedReleaseMs = release;
         compressorReleaseCoefficient = 1.0f - std::exp(-1.0f / (release * 0.001f * static_cast<float>(sampleRate)));
@@ -712,7 +712,7 @@ FxStereoFrame FxChain::processPhaser(FxStereoFrame input, const FxParameters& pa
     const auto offset = clampUnit(finiteOrZero(parameters.phaserLrOffset));
     const auto spread = clampUnit(finiteOrZero(parameters.phaserSpread));
     const auto feedback = std::clamp(finiteOrZero(parameters.phaserFeedback), -0.95f, 0.95f) * 0.85f;
-    if (spread != cachedPhaserSpread || offset != cachedPhaserOffset)
+    if (!exactlyEqual(spread, cachedPhaserSpread) || !exactlyEqual(offset, cachedPhaserOffset))
     {
         cachedPhaserSpread = spread;
         cachedPhaserOffset = offset;
@@ -832,7 +832,7 @@ FxStereoFrame FxChain::processEq(FxStereoFrame input, const FxParameters& parame
         eqShelves[3].coefficients = eqShelves[2].coefficients;
         eqNormalization = dbToGain(-std::max({ 0.0f, settings[2], settings[3] }));
     }
-    if (settings[2] == 0.0f && settings[3] == 0.0f)
+    if (exactlyEqual(settings[2], 0.0f) && exactlyEqual(settings[3], 0.0f))
         return input;
     return {
         mix(input.left, eqShelves[2].process(eqShelves[0].process(input.left)) * eqNormalization, mixStates[7]),
@@ -876,12 +876,12 @@ FxStereoFrame FxChain::processDelay(FxStereoFrame input, const SynthParameters& 
     };
     const auto lowCut = std::clamp(finiteOrZero(fx.delayLowCutHz), 20.0f, 2000.0f);
     const auto highCut = std::clamp(finiteOrZero(fx.delayHighCutHz), 200.0f, 20000.0f);
-    if (lowCut != cachedDelayLowCut)
+    if (!exactlyEqual(lowCut, cachedDelayLowCut))
     {
         cachedDelayLowCut = lowCut;
         delayLowCoefficient = 1.0f - std::exp(-twoPi * lowCut / static_cast<float>(sampleRate));
     }
-    if (highCut != cachedDelayHighCut)
+    if (!exactlyEqual(highCut, cachedDelayHighCut))
     {
         cachedDelayHighCut = highCut;
         delayHighCoefficient = 1.0f - std::exp(-twoPi * highCut / static_cast<float>(sampleRate));
@@ -933,7 +933,7 @@ FxStereoFrame FxChain::processReverb(FxStereoFrame input, const FxParameters& pa
     smooth(size, smoothedReverbSize);
     smooth(predelay, smoothedReverbPreDelay);
     const auto preSamples = smoothedReverbPreDelay * 0.001f * static_cast<float>(sampleRate);
-    const auto preDelayChanged = !std::equal_to<float> {}(tapPreDelay, preSamples);
+    const auto preDelayChanged = !exactlyEqual(tapPreDelay, preSamples);
     if (preDelayChanged)
     {
         preDelayTap = reverbPreDelayLeft.locate(preSamples);
@@ -948,7 +948,7 @@ FxStereoFrame FxChain::processReverb(FxStereoFrame input, const FxParameters& pa
     constexpr std::array<float, 8> times {
         0.0297f, 0.0371f, 0.0411f, 0.0437f, 0.0311f, 0.0399f, 0.0449f, 0.0477f
     };
-    if (!std::equal_to<float> {}(tapSize, smoothedReverbSize))
+    if (!exactlyEqual(tapSize, smoothedReverbSize))
     {
         for (std::size_t i = 0; i < reverbCombs.size(); ++i)
         {

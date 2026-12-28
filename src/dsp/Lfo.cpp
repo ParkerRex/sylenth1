@@ -1,4 +1,5 @@
 #include "Lfo.h"
+#include "ExactComparison.h"
 
 #include <algorithm>
 #include <cmath>
@@ -52,7 +53,7 @@ void Lfo::setSteps(const float* stepValues, int count, float smooth) noexcept
 void Lfo::setPhaseDegrees(float degrees) noexcept
 {
     degrees = std::isfinite(degrees) ? std::clamp(degrees, 0.0f, 360.0f) : 0.0f;
-    if (cachedPhaseDegrees == degrees) return;
+    if (exactlyEqual(cachedPhaseDegrees, degrees)) return;
     cachedPhaseDegrees = degrees;
     const auto newPhaseOffset = degrees >= 360.0f ? 0.0f : degrees / 360.0f;
     if (std::abs(newPhaseOffset - phaseOffset) <= 0.000001f)

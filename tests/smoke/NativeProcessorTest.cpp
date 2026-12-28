@@ -1,3 +1,4 @@
+#include "../../src/dsp/ExactComparison.h"
 #include "../../src/plugin/PluginProcessor.h"
 
 #include <cmath>
@@ -953,7 +954,7 @@ bool wheelCoalescingPreservesTerminalValues()
     processor.processBlock(buffer, midi);
     const auto snapshot = processor.getUiVisualSnapshot();
     processor.releaseResources();
-    return snapshot.pitchBend == 0.0f && snapshot.modWheel == 0.0f;
+    return synth::exactlyEqual(snapshot.pitchBend, 0.0f) && synth::exactlyEqual(snapshot.modWheel, 0.0f);
 }
 
 bool freeLfoAdvancesAcrossSilentCallbacks()

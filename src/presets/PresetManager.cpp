@@ -1,4 +1,5 @@
 #include "PresetManager.h"
+#include "../dsp/ExactComparison.h"
 
 #include "PresetValidator.h"
 #include "../dsp/SynthParameters.h"
@@ -598,7 +599,7 @@ std::int64_t quantizedFingerprintValue(const ParameterSpec& spec, float physical
     // Continuous controls persist through host-normalized float values. Hash that
     // representation rather than physical-domain cancellation from the inverse.
     const auto normalized = range.convertTo0to1(snapped);
-    return normalized == 0.0f ? 0 : static_cast<std::int64_t>(std::bit_cast<std::uint32_t>(normalized));
+    return synth::exactlyEqual(normalized, 0.0f) ? 0 : static_cast<std::int64_t>(std::bit_cast<std::uint32_t>(normalized));
 }
 
 PresetStateFingerprint fingerprintRegistryValues(const std::vector<float>& physicalValues)

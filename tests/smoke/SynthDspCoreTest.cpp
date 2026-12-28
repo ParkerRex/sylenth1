@@ -1,3 +1,4 @@
+#include "../../src/dsp/ExactComparison.h"
 #include "NativeArchitectureTests.h"
 #include "NativeArpEffectsTests.h"
 #include "../../src/dsp/Filter.h"
@@ -875,11 +876,11 @@ bool testArpDisablePreservesKeyOrder()
         parameters.arp.enabled = false;
         engine.setParameters(parameters);
         processSamples(engine, 128);
-        if (firstHeldNote(engine) != last || firstHeldVelocity(engine) != 1.0f)
+        if (firstHeldNote(engine) != last || !synth::exactlyEqual(firstHeldVelocity(engine), 1.0f))
             return false;
         engine.noteOff(last);
         processSamples(engine, 128);
-        if (firstHeldNote(engine) != first || firstHeldVelocity(engine) != 0.5f)
+        if (firstHeldNote(engine) != first || !synth::exactlyEqual(firstHeldVelocity(engine), 0.5f))
             return false;
         engine.noteOff(first);
         processSamples(engine, 128);
@@ -934,7 +935,7 @@ bool testSharedKeyArpRebuild()
 
         const auto sounds = [&](int note, float velocity) {
             for (const auto& held : heldSnapshots(engine))
-                if (held.midiNote == note && held.velocity == velocity)
+                if (held.midiNote == note && synth::exactlyEqual(held.velocity, velocity))
                     return true;
             return false;
         };
@@ -1292,7 +1293,7 @@ bool testPedalUpRestoresHeldKey()
             return false;
 
         for (const auto& voice : heldSnapshots(engine))
-            if (voice.midiNote != 60 || voice.velocity != 0.5f)
+            if (voice.midiNote != 60 || !synth::exactlyEqual(voice.velocity, 0.5f))
                 return false;
 
         engine.noteOff(60);
@@ -1951,10 +1952,10 @@ bool testVisibleFxMixesAreAuthoritative()
         const auto input = synth::FxStereoFrame { 0.3f * std::sin(static_cast<float>(sample) * 0.13f),
                                                   0.2f * std::sin(static_cast<float>(sample) * 0.21f) };
         const auto output = chain.process(input, parameters);
-        if (output.left != input.left || output.right != input.right)
+        if (!synth::exactlyEqual(output.left, input.left) || !synth::exactlyEqual(output.right, input.right))
             return false;
     }
-    if (synth::fxTailLengthSeconds(parameters) != 0.0f)
+    if (!synth::exactlyEqual(synth::fxTailLengthSeconds(parameters), 0.0f))
         return false;
     auto zeroMacro = parameters;
     zeroMacro.macro.drive = 0.0f;
@@ -1971,7 +1972,7 @@ bool testVisibleFxMixesAreAuthoritative()
                                                   0.2f * std::sin(static_cast<float>(sample) * 0.21f) };
         const auto zeroOutput = zeroChain.process(input, zeroMacro);
         const auto fullOutput = fullChain.process(input, fullMacro);
-        if (zeroOutput.left != fullOutput.left || zeroOutput.right != fullOutput.right)
+        if (!synth::exactlyEqual(zeroOutput.left, fullOutput.left) || !synth::exactlyEqual(zeroOutput.right, fullOutput.right))
             return false;
     }
     return true;
@@ -2207,7 +2208,7 @@ bool testStatefulFxReportTail()
     parameters.fx.compressorMix = 1.0f;
     parameters.fx.delayEnabled = false;
     parameters.fx.reverbEnabled = false;
-    if (synth::fxTailLengthSeconds(parameters) != 0.0f)
+    if (!synth::exactlyEqual(synth::fxTailLengthSeconds(parameters), 0.0f))
         return false;
     parameters.fx.compressorEnabled = false;
     parameters.fx.phaserEnabled = true;

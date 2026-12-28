@@ -1,5 +1,6 @@
 #include "Control.h"
 #include "../dsp/Filter.h"
+#include "../dsp/ExactComparison.h"
 #include "../dsp/OscillatorStack.h"
 #include "../dsp/SynthEngine.h"
 #include "../modulation/ModulationRouteModel.h"
@@ -2638,7 +2639,7 @@ int writeNativeGlobalRoutingReport(const std::filesystem::path& reportPath,
     const auto cleared = renderParameterAudio(clearedParameters, fixturePath, PresetRenderVariant::Default, RenderFxMode::Wet);
     const auto changed = compareAudio(baseline, routed);
     const auto restored = compareAudio(baseline, cleared);
-    const auto baseUnchanged = routedParameters.fx.phaserCenterHz == baselineParameters.fx.phaserCenterHz;
+    const auto baseUnchanged = synth::exactlyEqual(routedParameters.fx.phaserCenterHz, baselineParameters.fx.phaserCenterHz);
     const auto passed = baseline.passed && routed.passed && cleared.passed && baseUnchanged
         && changed.maxAbs > 1.0e-4 && changed.rms > 1.0e-5 && restored.maxAbs <= 1.0e-7 && restored.rms <= 1.0e-9;
     std::ofstream out(reportPath);

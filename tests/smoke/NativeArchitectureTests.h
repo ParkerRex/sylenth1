@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../src/dsp/ExactComparison.h"
 #include "../../src/dsp/SynthEngine.h"
 
 #include <algorithm>
@@ -237,7 +238,7 @@ inline bool volumeEndpoints()
     auto state = parameters();
     state.layers[0].levelDb = -48.0f;
     const auto partMuted = render(state);
-    if (!partMuted.finite || rms(partMuted.left, partMuted.left.size()) != 0.0)
+    if (!partMuted.finite || !synth::exactlyEqual(rms(partMuted.left, partMuted.left.size()), 0.0))
         return false;
     state.layers[0].levelDb = 0.0f;
     synth::SynthEngine engine;
@@ -252,7 +253,7 @@ inline bool volumeEndpoints()
     engine.setParameters(state);
     engine.process(left.data(), right.data(), 512);
     for (std::size_t index = 200; index < left.size(); ++index)
-        if (left[index] != 0.0f || right[index] != 0.0f)
+        if (!synth::exactlyEqual(left[index], 0.0f) || !synth::exactlyEqual(right[index], 0.0f))
             return false;
     state.master.levelDb = -12.0f;
     engine.setParameters(state);
@@ -322,7 +323,7 @@ inline bool globalModulationVoiceSelection()
     {
         const auto frame = scalar.renderSample(state);
         if (std::abs(frame.phaserCenterOffsetHz - 750.0f) > 0.01f
-            || frame.phaserCenterOffsetHz != offsets[static_cast<std::size_t>(sample)]
+            || !synth::exactlyEqual(frame.phaserCenterOffsetHz, offsets[static_cast<std::size_t>(sample)])
             || std::abs(frame.left - left[static_cast<std::size_t>(sample)]) > 1.0e-7f
             || std::abs(frame.right - right[static_cast<std::size_t>(sample)]) > 1.0e-7f)
             return false;
@@ -350,7 +351,7 @@ inline bool independentPartReleaseLifetime()
         return false;
     for (int block = 0; block < 24; ++block)
         stats = engine.process(left.data(), right.data(), 1024);
-    return stats.activeVoices == 0 && rms(right, right.size()) == 0.0;
+    return stats.activeVoices == 0 && synth::exactlyEqual(rms(right, right.size()), 0.0);
 }
 
 inline bool run()
