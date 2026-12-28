@@ -95,6 +95,8 @@ class ControlTest(unittest.TestCase):
                     reply = result["structuredContent"]
                     self.assertEqual(result["isError"], not reply["ok"])
                     self.assertEqual(json.loads(result["content"][0]["text"]), reply)
+                    if op == "capabilities" and reply["ok"]:
+                        self.assertEqual(rpc("tools/list")["tools"], reply["result"]["tools"])
                 else:
                     send(command(op, **args))
                     reply = json.loads(process.stdout.readline())
@@ -370,6 +372,62 @@ class ControlTest(unittest.TestCase):
         self.audio("race.wav")
         self.assertEqual(list(self.root.iterdir()), [self.root / "race.wav"])
 
+    def test_output_schemas(self):
+        try:
+            from jsonschema import Draft202012Validator
+        except ImportError:
+            self.skipTest("install jsonschema>=4 for response schema validation")
+
+        expected = None
+        for protocol in TRANSPORTS:
+            with self.subTest(protocol=protocol), self.session(protocol, files=True) as call:
+                cap = call("capabilities")
+                schemas = {t["name"]: t["outputSchema"] for t in cap["result"]["tools"]}
+                validators = {}
+                for name, schema in schemas.items():
+                    self.assertEqual(schema["type"], "object")
+                    Draft202012Validator.check_schema(schema)
+                    validators[name] = Draft202012Validator(schema)
+
+                edits = {LEVEL: -12, MODE: True, "layer.1.osc.1.waveform": "Pulse"}
+                path = "Schema.SynthiaPreset"
+                replies = {
+                    "capabilities": cap,
+                    "init": call("init"),
+                    "apply_batch": call("apply_batch", values=edits),
+                    "read": call("read", id=MODE),
+                    "describe_parameters": call("describe_parameters"),
+                    "capture_preset": call("capture_preset"),
+                    "save_preset": call("save_preset", path=path),
+                    "validate_preset": call("validate_preset", path=path),
+                    "randomize": call("randomize", seed=42),
+                    "load_preset": call("load_preset", path=path),
+                }
+                doc = replies["capture_preset"]["result"]
+                replies["restore_preset"] = call("restore_preset", document=doc)
+                replies["render"] = call("render", path="note.wav", frames=8192, events=[ON, OFF])
+                self.assertEqual(replies.keys(), schemas.keys())
+                for name, reply in replies.items():
+                    self.assertTrue(reply["ok"], name)
+                    validators[name].validate(reply)
+                self.assertEqual(replies["apply_batch"]["result"], edits)
+                self.assertGreater(replies["render"]["result"]["rms"], 0)
+                self.assertEqual(len(self.audio("note.wav")), 8192)
+                failed = call("apply_batch", values={LEVEL: 13})
+                self.assertEqual(failed["error"]["code"], "range")
+                validators["apply_batch"].validate(failed)
+                if expected is None:
+                    expected = replies, failed
+                self.assertEqual((replies, failed), expected)
+
+                metrics = dict(replies["render"]["result"])
+                del metrics["rms"]
+                self.assertFalse(validators["render"].is_valid({**replies["render"], "result": metrics}))
+                error = {**failed["error"], "field": 42}
+                self.assertFalse(validators["apply_batch"].is_valid({**failed, "error": error}))
+                (self.root / path).unlink()
+                (self.root / "note.wav").unlink()
+
     def test_mcp_uses_cli_contract(self):
         def rpc(i, method, **params):
             return {"jsonrpc": "2.0", "id": i, "method": method, "params": params}
@@ -402,6 +460,8 @@ class ControlTest(unittest.TestCase):
         self.assertEqual(init["result"]["protocolVersion"], "2025-11-25")
         self.assertEqual(ping["result"], {})
         self.assertEqual(listing["result"]["tools"], cli[0]["result"]["tools"])
+        for tool in listing["result"]["tools"]:
+            self.assertEqual(tool["outputSchema"]["type"], "object")
         self.assertEqual(unknown["error"]["code"], -32602)
         self.assertEqual(len(calls), len(cli))
         for i, (expected_reply, rpc_reply) in enumerate(zip(cli, calls), 5):

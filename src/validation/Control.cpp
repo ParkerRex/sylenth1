@@ -75,10 +75,23 @@ Json integer(int low, int high)
     return { { "type", "integer" }, { "minimum", low }, { "maximum", high } };
 }
 
-Json shape(Json fields, std::vector<std::string> required)
+Json shape(const Json& fields, const std::vector<std::string>& required)
 {
     return { { "type", "object" }, { "additionalProperties", false },
              { "properties", fields }, { "required", required } };
+}
+
+Json record(const Json& fields)
+{
+    std::vector<std::string> required;
+    for (const auto& item : fields.items())
+        required.push_back(item.key());
+    return shape(fields, required);
+}
+
+Json arrayOf(const Json& items)
+{
+    return { { "type", "array" }, { "items", items } };
 }
 
 const Json& eventTypes()
@@ -88,10 +101,7 @@ const Json& eventTypes()
         auto add = [&](const char* type, Json fields = Json::object()) {
             fields["type"] = { { "const", type }, { "type", "string" } };
             fields["sample"] = integer(0, maxFrames - 1);
-            std::vector<std::string> required;
-            for (const auto& item : fields.items())
-                required.push_back(item.key());
-            result.push_back(shape(fields, required));
+            result.push_back(record(fields));
         };
         add("note_on", { { "note", integer(0, 127) }, { "velocity", integer(1, 127) } });
         add("note_off", { { "note", integer(0, 127) } });
@@ -105,41 +115,100 @@ const Json& eventTypes()
     return types;
 }
 
+Json capturedPresetSchema(const Json& values)
+{
+    const Json text = { { "type", "string" } };
+    const Json number = { { "type", "number" } };
+    const auto slot = record({ { "slot_id", { { "type", "integer" } } }, { "enabled", { { "type", "boolean" } } },
+                               { "source", text }, { "scaler", text }, { "depth_domain", text },
+                               { "depths", { { "type", "object" }, { "additionalProperties", number } } } });
+    const auto assignment = record({ { "target_id", text }, { "curve", text }, { "min", number }, { "max", number } });
+    const auto macro = record({ { "id", text }, { "display_name", text }, { "value", number },
+                                { "assignments", arrayOf(assignment) } });
+    const auto browser = record({ { "bank", text }, { "category", text }, { "source", text } });
+    const auto payload = record({
+        { "schema_version", integer(2, 2) }, { "plugin_min_version", text }, { "id", text },
+        { "display_name", text }, { "author", text }, { "description", text }, { "tags", arrayOf(text) },
+        { "parameters", values }, { "mod_slots", arrayOf(slot) }, { "macros", arrayOf(macro) },
+        { "metadata", record({ { "program", text }, { "browser", browser } }) }
+    });
+    return record({
+        { "fileType", { { "const", "SynthiaPreset" } } }, { "version", integer(1, 1) },
+        { "presetName", text }, { "presetAuthor", text }, { "presetDescription", text },
+        { "product", { { "const", "Synthia" } } }, { "productVersion", text }, { "vendor", text },
+        { "url", text }, { "bank", text }, { "category", text }, { "tags", arrayOf(text) },
+        { "preview", record({ { "type", text }, { "fixture", text }, { "render_mode", text } }) },
+        { "preset", payload }
+    });
+}
+
 const Json& operations()
 {
     static const auto list = [] {
         Json result = Json::array();
         const Json text = { { "type", "string" } };
         const Json flag = { { "type", "boolean" } };
-        auto add = [&](const char* name, const char* description, Json fields = Json::object(),
-                       std::vector<std::string> required = {}) {
+        const Json number = { { "type", "number" } };
+        const Json object = { { "type", "object" } };
+        const Json physicalValue = { { "type", { "number", "boolean", "string" } } };
+        const Json values = { { "type", "object" }, { "minProperties", 1 }, { "additionalProperties", physicalValue } };
+        const auto named = record({ { "name", text } });
+        const auto error = record({ { "code", text }, { "message", text }, { "field", text } });
+        const auto failed = record({ { "version", integer(1, 1) }, { "ok", { { "const", false } } }, { "error", error } });
+        auto add = [&](const char* name, const char* description, const Json& output,
+                       Json fields = Json::object(), std::vector<std::string> required = {}) {
             fields["version"] = integer(1, 1);
             required.push_back("version");
+            const auto ok = record({ { "version", integer(1, 1) }, { "ok", { { "const", true } } }, { "result", output } });
             result.push_back({ { "name", name }, { "description", description },
-                               { "inputSchema", shape(fields, required) } });
+                               { "inputSchema", shape(fields, required) },
+                               { "outputSchema", { { "type", "object" }, { "oneOf", { ok, failed } } } } });
         };
-        add("capabilities", "Discover Synthia control v1 operations and session limits.");
+
+        const auto tool = record({ { "name", text }, { "description", text },
+                                   { "inputSchema", object }, { "outputSchema", object } });
+        add("capabilities", "Discover Synthia control v1 operations and session limits.",
+            record({ { "product", text }, { "product_version", text }, { "preset_schema", integer(2, 2) },
+                     { "max_bytes", integer(maxBytes, maxBytes) }, { "max_frames", integer(maxFrames, maxFrames) },
+                     { "files", flag }, { "overwrite", flag }, { "tools", arrayOf(tool) } }));
+
         std::set<std::string> groups;
         for (const auto& spec : getParameterSpecs())
             groups.insert(spec.group);
+        const Json group = { { "type", "string" }, { "enum", groups } };
+        const auto parameter = record({
+            { "id", text }, { "name", text }, { "group", group }, { "type", { { "enum", { "float", "bool", "choice" } } } },
+            { "unit", text }, { "minimum", number }, { "maximum", number }, { "interval", number },
+            { "choices", arrayOf(text) }, { "default", physicalValue }, { "automatable", flag },
+            { "preset", flag }, { "value", physicalValue }
+        });
         add("describe_parameters", "List registry IDs, physical domains and current values, optionally by exact group.",
-            { { "group", { { "type", "string" }, { "enum", groups } } } });
-        add("init", "Restore registry defaults.");
-        add("randomize", "Prepare a randomized patch from an explicit seed.", { { "seed", integer(0, 2147483647) } }, { "seed" });
-        add("read", "Read one parameter by ID.", { { "id", text } }, { "id" });
+            arrayOf(parameter), { { "group", group } });
+        add("init", "Restore registry defaults.", named);
+        add("randomize", "Prepare a randomized patch from an explicit seed.", named,
+            { { "seed", integer(0, 2147483647) } }, { "seed" });
+        auto single = values;
+        single["maxProperties"] = 1;
+        add("read", "Read one parameter by ID.", single, { { "id", text } }, { "id" });
         add("apply_batch", "Atomically set one or more IDs to physical numbers, switches or exact choice strings.",
-            { { "values", { { "type", "object" }, { "minProperties", 1 } } } }, { "values" });
-        add("validate_preset", "Validate a local owned preset without applying it.", { { "path", text } }, { "path" });
-        add("load_preset", "Load a local owned preset over Init.", { { "path", text } }, { "path" });
-        add("capture_preset", "Return the current owned preset document.");
+            values, { { "values", values } }, { "values" });
+        add("validate_preset", "Validate a local owned preset without applying it.", named, { { "path", text } }, { "path" });
+        add("load_preset", "Load a local owned preset over Init.", named, { { "path", text } }, { "path" });
+        add("capture_preset", "Return the current owned preset document.", capturedPresetSchema(values));
         add("restore_preset", "Restore a captured SynthiaPreset document over Init without file access.",
-            { { "document", { { "type", "object" } } } }, { "document" });
-        add("save_preset", "Save the current owned preset to a .SynthiaPreset file.",
+            named, { { "document", object } }, { "document" });
+        add("save_preset", "Save the current owned preset to a .SynthiaPreset file.", record({ { "path", text } }),
             { { "path", text }, { "overwrite", flag } }, { "path" });
+
+        const auto frames = integer(1, maxFrames);
+        const auto rate = integer(22050, 96000);
+        const auto block = integer(1, 8192);
         add("render", "Render ordered sample events to a stereo .wav file. The tail follows the requested frames.",
-            { { "path", text }, { "overwrite", flag }, { "frames", integer(1, maxFrames) },
-              { "tail", integer(0, maxFrames) }, { "sample_rate", integer(22050, 96000) },
-              { "block_size", integer(1, 8192) },
+            record({ { "path", text }, { "frames", frames }, { "channels", integer(2, 2) }, { "sample_rate", rate },
+                     { "block_size", block }, { "peak", number }, { "rms", number },
+                     { "active_voices", { { "type", "integer" } } } }),
+            { { "path", text }, { "overwrite", flag }, { "frames", frames }, { "tail", integer(0, maxFrames) },
+              { "sample_rate", rate }, { "block_size", block },
               { "events", { { "type", "array" }, { "maxItems", maxEvents }, { "items", { { "oneOf", eventTypes() } } } } } },
             { "path", "frames", "events" });
         return result;
