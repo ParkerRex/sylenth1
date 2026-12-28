@@ -432,6 +432,9 @@ struct FxParameters
     float compressorAttackMs = 4.0f;
     float compressorReleaseMs = 80.0f;
     bool progressiveDistortion = false;
+    bool staticChorus = false;
+    bool diffuseDelay = false;
+    bool matrixRoom = false;
 };
 
 struct QualityParameters

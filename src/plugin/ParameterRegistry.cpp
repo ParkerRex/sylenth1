@@ -429,6 +429,12 @@ std::vector<ParameterSpec> buildSpecs()
     specs.back().auVersionHint = 5;
     specs.push_back(boolParam("engine.spread_unison", "Spread Unison", "engine", false));
     specs.back().auVersionHint = 5;
+    specs.push_back(boolParam("engine.static_chorus", "Static Chorus", "engine", false));
+    specs.back().auVersionHint = 5;
+    specs.push_back(boolParam("engine.diffuse_delay", "Diffuse Delay", "engine", false));
+    specs.back().auVersionHint = 5;
+    specs.push_back(boolParam("engine.matrix_room", "Matrix Room", "engine", false));
+    specs.back().auVersionHint = 5;
     return specs;
 }
 } // namespace

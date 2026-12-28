@@ -616,6 +616,9 @@ void SynthAudioProcessor::cacheParameterPointers()
     nativeRaw.progressiveDistortion = get("engine.progressive_distortion");
     nativeRaw.fourierWaves = get("engine.fourier_waves");
     nativeRaw.spreadUnison = get("engine.spread_unison");
+    nativeRaw.staticChorus = get("engine.static_chorus");
+    nativeRaw.diffuseDelay = get("engine.diffuse_delay");
+    nativeRaw.matrixRoom = get("engine.matrix_room");
     nativeRaw.warmDrive = get("filter_control.warm_drive");
     nativeRaw.portamentoMode = get("voice.portamento_mode");
     nativeRaw.sync = get("global.sync");
@@ -877,6 +880,9 @@ synth::SynthParameters SynthAudioProcessor::readParameters(float tempoBpm, bool 
     snapshot.fx.progressiveDistortion = value(nativeRaw.progressiveDistortion, 0.0f) >= 0.5f;
     snapshot.fourierWaves = value(nativeRaw.fourierWaves, 0.0f) >= 0.5f;
     snapshot.spreadUnison = value(nativeRaw.spreadUnison, 0.0f) >= 0.5f;
+    snapshot.fx.staticChorus = value(nativeRaw.staticChorus, 0.0f) >= 0.5f;
+    snapshot.fx.diffuseDelay = value(nativeRaw.diffuseDelay, 0.0f) >= 0.5f;
+    snapshot.fx.matrixRoom = value(nativeRaw.matrixRoom, 0.0f) >= 0.5f;
     snapshot.filterControl.warmDrive = value(nativeRaw.warmDrive, 1.0f) >= 0.5f;
     snapshot.portamentoMode = static_cast<synth::PortamentoMode>(static_cast<int>(value(nativeRaw.portamentoMode, 0.0f)));
     snapshot.sync = value(nativeRaw.sync, 0.0f) >= 0.5f;
