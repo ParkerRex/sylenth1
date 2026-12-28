@@ -120,6 +120,9 @@ int layerOscillatorIndex(int layerIndex, int oscillatorIndex) noexcept
 void Voice::prepare(double newSampleRate)
 {
     sampleRate = std::isfinite(newSampleRate) && newSampleRate > 0.0 ? newSampleRate : 44100.0;
+    retriggerLength = std::max(1, static_cast<int>(std::round(std::min(sampleRate, 768000.0) * retriggerBlendSeconds)));
+    retriggerRemaining = 0;
+    lastOutput = {};
     for (auto& envelope : partAmpEnvelopes) envelope.prepare(sampleRate);
     for (auto& part : partFilters)
         for (auto& channel : part) channel.prepare(sampleRate);
@@ -190,6 +193,10 @@ void Voice::noteOn(int note, float normalizedVelocity, float randomValue,
     syncModulatorConfig(parameters);
     if (shouldRetrigger)
     {
+        // A reused voice can still be sounding when its filters and phase reset.
+        // Leave the envelope and the timing of the incoming note untouched.
+        retriggerFrom = lastOutput;
+        retriggerRemaining = wasActive ? retriggerLength : 0;
         {
             for (auto& envelope : partAmpEnvelopes) envelope.noteOn();
             modEnvelope2.noteOn();
@@ -251,6 +258,8 @@ float Voice::normalizationPowerWeight() const noexcept
 void Voice::reset() noexcept
 {
     state = VoiceState::Idle;
+    retriggerRemaining = 0;
+    lastOutput = {};
     midiNote = -1;
     velocity = 0.0f;
     currentVelocity = 0.0f;
@@ -352,7 +361,7 @@ StereoFrame Voice::renderNative(const SynthParameters& parameters, const LfoFram
         ampValues[part] = partAmpEnvelopes[part].process();
         anyEnvelopeActive = anyEnvelopeActive || partAmpEnvelopes[part].isActive();
     }
-    if (state == VoiceState::Releasing && !anyEnvelopeActive && stopFadeSamples <= 0)
+    if (state == VoiceState::Releasing && !anyEnvelopeActive && stopFadeSamples <= 0 && retriggerRemaining == 0)
     {
         reset();
         return {};
@@ -472,13 +481,26 @@ StereoFrame Voice::renderNative(const SynthParameters& parameters, const LfoFram
     output.phaserCenterOffsetHz = clampFast(destination(NativeModDestination::PhaserCenterFrequency), -20000.0f, 20000.0f);
     output.left = sanitize(output.left);
     output.right = sanitize(output.right);
+    if (retriggerRemaining > 0)
+    {
+        const auto t = static_cast<float>(retriggerRemaining) / static_cast<float>(retriggerLength);
+        const auto previous = t * t * (3.0f - 2.0f * t);
+        output.left += previous * (retriggerFrom.left - output.left);
+        output.right += previous * (retriggerFrom.right - output.right);
+        --retriggerRemaining;
+    }
     if (stopFadeSamples > 0)
     {
         const auto fade = static_cast<float>(stopFadeSamples) / static_cast<float>(std::max(1, stopFadeTotalSamples));
         output.left *= fade;
         output.right *= fade;
-        if (--stopFadeSamples <= 0) reset();
+        if (--stopFadeSamples <= 0)
+        {
+            reset();
+            return output;
+        }
     }
+    lastOutput = output;
     return output;
 }
 

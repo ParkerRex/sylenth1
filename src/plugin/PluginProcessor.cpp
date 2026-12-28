@@ -335,9 +335,11 @@ void SynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
 double SynthAudioProcessor::getTailLengthSeconds() const
 {
     auto snapshot = readParameters(diagnosticTempoBpm.load(std::memory_order_relaxed), false);
-    const auto voiceTail = longestVoiceReleaseMs(snapshot) * 0.001f;
+    // Hosts can query before MIDI arrives. A retrigger blend can outlast a short release.
+    const auto voiceTail = std::max(synth::Voice::retriggerBlendSeconds,
+                                    static_cast<double>(longestVoiceReleaseMs(snapshot) * 0.001f));
     // The last sample of a releasing voice can still excite the full effect chain.
-    return static_cast<double>(voiceTail) + static_cast<double>(synth::fxTailLengthSeconds(snapshot));
+    return voiceTail + static_cast<double>(synth::fxTailLengthSeconds(snapshot));
 }
 
 void SynthAudioProcessor::handleMidiMessage(const juce::MidiMessage& message, MidiSource source) noexcept

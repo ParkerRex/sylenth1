@@ -62,6 +62,8 @@ struct StereoFrame
 class Voice
 {
 public:
+    static constexpr double retriggerBlendSeconds = 0.002;
+
     void prepare(double sampleRate);
     void setVoiceIndex(int index, int total) noexcept;
     void setAllocationIndices(int index, int total, int newUnisonIndex, int newUnisonCount) noexcept;
@@ -124,6 +126,10 @@ private:
     int voiceCount = 1;
     int unisonIndex = 0;
     int unisonCount = 1;
+    StereoFrame lastOutput {};
+    StereoFrame retriggerFrom {};
+    int retriggerRemaining = 0;
+    int retriggerLength = 1;
     int stopFadeSamples = 0;
     int stopFadeTotalSamples = 0;
     double sampleRate = 44100.0;
