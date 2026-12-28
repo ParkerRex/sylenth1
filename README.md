@@ -6,77 +6,64 @@ I first tried this with Anthropic Fable 5.1 in June or July when it came out, an
 
 I don't want to take away from what LennarDigital has built. Sylenth1 is awesome. This is just a recreation of that amazing plugin. I highly recommend paying for the original if you want to use it, because this isn't going to sound as good. But it's pretty cool what you can do.
 
+**[Contribute with a coding agent](#contribute-with-a-coding-agent)** · [Build locally](#build-locally) · [CLI and MCP](docs/AGENT_CONTROL.md) · [Instrument guide](#play-and-edit)
+
 ![Synthia Part A with the Pluck Core 01 preset](docs/assets/screenshots/part-a-pluck.png)
 
-Want to open a PR? Read [CONTRIBUTING.md](CONTRIBUTING.md) and [open a pull request](https://github.com/ParkerRex/sylenth1/pulls). See the [screenshots and capture guide](docs/SCREENSHOTS.md) for the current interface.
+## Contribute with a coding agent
 
-## Everything below this is AI slop
+Pick an [open issue](https://github.com/ParkerRex/sylenth1/issues) or bring a small change of your own. Paste this into your coding agent and add your issue number or idea. Review the result before it goes up.
 
-Synthia is a native macOS software instrument built with C++20, JUCE, and CMake. The active release recreates the classic Sylenth1 control layout and documented instrument behavior as AU, VST3, and a standalone application.
+```text
+Work on one focused contribution to https://github.com/ParkerRex/sylenth1.
+Use a fresh clone or fetch upstream master without disturbing local work.
+Read CONTRIBUTING.md, AGENTS.md and their required docs, then read
+.codex/skills/file-pr/SKILL.md and .codex/skills/sol-loop/SKILL.md.
+Check open issues and PRs. Pick an issue or propose one small change.
+Agree on scope with me and branch from current upstream/master.
+Reproduce the problem where applicable. Make the smallest useful change,
+run the checks for this platform and scope, and review the entire diff.
+Rebase on current master and repeat affected checks. Show me the result.
+With my approval, push only the branch to my fork and open one tested PR
+against ParkerRex/sylenth1:master. Tag @ParkerRex in the PR with the issue,
+tested SHA, environment, exact commands, results, gaps and AI disclosure.
+Claim only platforms and hosts you tested. Leave merging to maintainers.
+```
 
-The October 2026 rebuild replaces the modern dark interface and shared sound path with a classic one-screen editor and independent stereo parts. Old Synthia patch compatibility is explicitly out of scope. Browser/Wasm, AI generation, and conversational editing are deferred.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the fork commands, test choices and [PR template](.github/PULL_REQUEST_TEMPLATE.md). To **control the synth** from an agent, use the separate [local renderer API](docs/AGENT_CONTROL.md).
 
-## Release status
+## Play and edit
 
-Implementation and integrated validation are in progress. This is not yet a qualified public release. Source-owned DSP and drawn controls do not establish byte-identical audio or pixel-identical rendering of a third-party product. Read [the conformance record](docs/CLASSIC_PARITY.md) for measured results and missing original-reference evidence.
+Synthia is a C++20/JUCE instrument with four oscillators across two stereo parts, independent filters and amp envelopes, two modulation envelopes, two LFOs, a step arpeggiator and seven effects.
 
-The current contract is [SPEC.md](SPEC.md); execution progress is recorded in [the native rebuild plan](docs/exec-plans/active/2026-10-09-complete-classic-native-rebuild.md).
+- Start with **Part A** or **Part B** in the [classic editor](docs/SCREENSHOTS.md). When an active voice retriggers, it blends into its new attack over 2 ms.
+- Open **PRESETS** for [512 program slots, favorites and the file library](docs/PRESET_SCHEMA.md#program-workflow). **Audition** previews a file through live audio. Save edits before **Load into** replaces a slot and its Reset sound.
+- Choose **ENGINE** below the mixer for [nine optional modes](docs/ENGINE_OPTIONS.md). All nine default to off. Choose them before playing. You can also [export level-balanced copies](docs/PRESET_SCHEMA.md#optional-level-balanced-copies) of the 17 factory presets other than Init.
 
-## Instrument
+Thanks to [@DVibescode](https://github.com/DVibescode) for contributions including the browser, engine modes and factory level work.
 
-- Two independent stereo parts with four equivalent oscillators, per-part filters and amp envelopes, filter input routing, shared filter controls, and a post-effects master level.
-- Two modulation envelopes, two LFOs, miscellaneous sources, and editable modulation destinations.
-- A step arpeggiator, distortion, phaser, chorus, EQ, reverb, delay, and compressor.
-- Four sub-banks of 128 programs, program editing, owned preset/bank files, MIDI program changes, and self-contained host state.
-- A fixed 908 x 591 logical classic canvas with Part A/B switching, central arp/effect pages, onscreen keyboard, pitch/modulation wheels, and per-control MIDI Learn/Forget.
+## Build locally
 
-These describe the implemented target surfaces. Refer to validation evidence before assuming every original-product behavior has been reproduced exactly.
+Use Git, CMake 3.24+, a C++20 compiler and Python 3. A fresh configure fetches pinned JUCE `8.0.18-security` and nlohmann/json `3.12.0`. See [dependency options](docs/AGENT_CONTROL.md#build-and-try-it) for local checkouts.
 
-## Build and validate
+| Goal | Where to start |
+| --- | --- |
+| macOS AU, VST3 and Standalone | Install Xcode Command Line Tools. The [build targets](docs/BUILD_RELEASE.md#supported-build-target) are Apple Silicon and Intel, macOS 11+. |
+| Experimental Linux VST3 | Follow the [Linux dependencies and bundle test](docs/BUILD_RELEASE.md#experimental-linux-vst3). [REAPER validation](https://github.com/ParkerRex/sylenth1/issues/72) is still open. |
+| Offline rendering on macOS or Linux | [Build only SynthiaRender](docs/AGENT_CONTROL.md#build-and-try-it) and try a synthetic note over JSON lines or use local MCP over stdio. Each process owns its patch. It cannot edit a running DAW. |
 
-For local CLI or MCP control, see [SynthiaRender control v1](docs/AGENT_CONTROL.md). The guide includes a renderer-only build, offline dependency options and a single-note example. Configuration also fetches nlohmann/json 3.12.0 for the renderer.
+For a full Debug build from the repository root, use a desktop session for editor tests.
 
 ```sh
 cmake -S . -B build -DSYNTHIA_ENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Debug
-cmake --build build --config Debug -j 6
+cmake --build build --config Debug -j 4
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-The default configure fetches pinned JUCE `8.0.18-security`. An existing checkout can be supplied using `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE`. Existing build directories cached on 8.0.13 must be reset with `cmake -S . -B build -U SYNTHIA_JUCE_GIT_TAG` before running the quality gate. Clear a cached `FETCHCONTENT_SOURCE_DIR_JUCE` or `FETCHCONTENT_FULLY_DISCONNECTED` with `-U FETCHCONTENT_SOURCE_DIR_JUCE -U FETCHCONTENT_FULLY_DISCONNECTED`; use the explicit `SYNTHIA_JUCE_PATH` option for local development. The default fetch verifies the actual pinned JUCE commit after resolving the dependency.
+Look under `build/SynthiaPlugin_artefacts/Debug/` for the formats above. Automatic installation is off by default. See [validation](docs/VALIDATION.md) for renders and host checks.
 
-Run the repository quality gate after changes:
+## Project status
 
-```sh
-CMAKE_BUILD_PARALLEL_LEVEL=6 scripts/check-quality.sh
-```
+[Native qualification](docs/exec-plans/active/2026-10-09-complete-classic-native-rebuild.md) is in progress. Host compatibility and [Sylenth1 equivalence](docs/CLASSIC_PARITY.md) each need separate evidence. [Public distribution](docs/BUILD_RELEASE.md) still requires host, licensing, signing and installation checks. Browser/Wasm and conversational editing are deferred.
 
-Build outputs stay under the selected build directory. With a Debug configuration, plugin bundles are under `build/SynthiaPlugin_artefacts/Debug/{AU,VST3,Standalone}`. The executable is named `Synthia` with matching bundle capitalization.
-
-The build targets universal Apple Silicon/Intel binaries and an explicit macOS 11.0 deployment floor. This is a build target, not proof that every architecture/OS combination has been exercised.
-
-## Reference and host validation
-
-[VALIDATION.md](docs/VALIDATION.md) documents standalone renders, current preset/program tests, image/audio comparison tools, and required Ableton checks. Original-reference comparisons must fail when required captures are missing. Self-comparisons do not prove original-plugin fidelity.
-
-[Historical Ableton records](docs/host-validation/ableton-smoke.md) identify their specific earlier builds and environments. A changed candidate needs its own host proof.
-
-For headless editor captures, set `SYNTHIA_UI_SNAPSHOT` to an absolute PNG path and `SYNTHIA_UI_SNAPSHOT_QUIT=1`; see the validation document for Part A/B, LCD-page, and scale options.
-
-## Packaging
-
-[BUILD_RELEASE.md](docs/BUILD_RELEASE.md) describes developer and distribution modes. Developer packages are explicitly marked for testing. Distribution mode requires passing validation, Developer ID signing, notarization, and artifact verification; it does not publish to GitHub automatically.
-
-The public release also needs the applicable project/JUCE licensing decision, reviewed shipped identity/assets, original-reference evidence for fidelity claims, and clean-machine installation/host coverage.
-
-## Source map
-
-- `src/dsp/`, `src/voice/`: realtime sound engine and scheduling.
-- `src/plugin/`: host processor, parameter registry, and classic editor.
-- `src/modulation/`, `src/midi/`: routing and controller models.
-- `src/presets/`: current preset/program contracts.
-- `src/validation/`, `tests/`: rendering, behavior tests, and comparison-tool tests.
-- `presets/factory/`: source-owned factory presets.
-- `scripts/`: quality checks, reference comparisons, build/install/release tooling.
-- `docs/`: durable requirements, architecture, validation, and execution records.
-
-The supplied Sylenth manual and screenshot collection are research references. They are not runtime resources or factory content.
+See the [product contract](SPEC.md), [source map](AGENTS.md#source-map) and [documentation index](docs/index.md). Manuals and reference screenshots are for research. Use owned or explicitly licensed code, presets and assets.

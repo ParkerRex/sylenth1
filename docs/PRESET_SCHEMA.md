@@ -17,6 +17,8 @@ The payload contains:
 
 Unknown parameter IDs, invalid choices and out-of-range preset values are validation errors. There is no old-patch sound compatibility profile. Loading a valid patch starts from current registry defaults before applying its values, so omitted controls cannot inherit another patch's values.
 
+The nine [engine options](ENGINE_OPTIONS.md) are boolean `engine.*` parameters. Preset writers omit disabled switches. A missing switch loads as off, even over a patch that had it on. An enabled switch needs a reader that knows its ID. Host state retains all nine.
+
 Factory Init has an empty parameter map and therefore produces exactly the same sound state as the processor's Init command. The 18 owned factory patches use the native engine. They were authored around independent part filters/envelopes and visible modulation routes; their sound has changed from the previous shared-filter scaffold. They are not third-party factory presets and are not claimed to match a proprietary instrument's binary output.
 
 A program bank uses `.SynthiaBank`, an owned JSON format:
@@ -51,7 +53,7 @@ Choose **PRESETS** or **MENU → Preset browser** to browse the current bank. Ea
 
 ![The macOS library with factory presets and a locally saved test patch](assets/screenshots/preset-library.png)
 
-Program navigation stores the current edited sound in its program slot before selecting another slot. Changes remain available when returning to that program. The original baseline remains unchanged across navigation, allowing Reset to restore the program's original sound.
+Program navigation stores the current edited sound in its program slot before selecting another slot. Changes remain available when returning to that program. Navigation leaves the Reset baseline intact. Saving a preset successfully in the plugin updates that baseline and the clean fingerprint to the saved sound.
 
 - Rename changes the program name, capped at 128 characters.
 - Copy captures a separate clipboard sound.
@@ -75,6 +77,8 @@ The processor brackets control-path APVTS state replacement with an atomic seque
 Selected part is atomic UI state and persists as the host root `selected_part` field. It survives editor close and is excluded from sound fingerprints and ordinary patch JSON. Local comparison snapshots, clipboard state and browser favorites are control/UI state. They are not DSP parameters. Dirty comparison uses registry-ordered sound fingerprints rather than mutable ValueTree identity.
 
 ## Native Parameter Families
+
+Use [`describe_parameters`](AGENT_CONTROL.md#control-v1) for the current IDs, defaults, ranges, units, choices and values. The offline session holds one patch. It has no bank, host project, Reset history or browser favorites.
 
 Parts use `layer.1` for A and `layer.2` for B. Each part has `level_db`, `pan`, optional `solo`/`mute` controls, its own `filter.*` and `amp_env.*`, and two `osc.M.*` records.
 

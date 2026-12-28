@@ -1,6 +1,6 @@
 # Synthia Agent Guide
 
-Synthia is a C++20/JUCE instrument currently targeting macOS AU, VST3, and Standalone. Linux and Windows portability contributions are welcome but not yet supported releases. The active release recreates the classic Sylenth1 control surface with owned code and assets. Use simple solutions and plain language.
+Synthia is a C++20/JUCE instrument currently targeting macOS AU, VST3, and Standalone. Linux has an [experimental VST3 build](docs/BUILD_RELEASE.md#experimental-linux-vst3). Linux and Windows are unqualified for release. The active release recreates the classic Sylenth1 control surface with owned code and assets. Use simple solutions and plain language.
 
 ## Start here
 
@@ -94,9 +94,9 @@ Build outputs and generated reports/WAVs stay under `build/`. Commit evidence sn
 
 For UI changes, capture the affected Part A/B, LCD page, or scale and inspect the result. Follow [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md). A capture proves that state renders; it does not prove mouse interaction or original-product fidelity.
 
-Plugin-facing changes need current AU/VST3 host proof: scan/load/playback, automation record/playback, save/close/reopen/restore, offline versus realtime where practical, sample-rate/buffer changes, stop/all-notes-off/panic, and editor open/close during playback. Record unavailable checks explicitly.
+Plugin-facing changes need current host proof for the affected formats (macOS AU/VST3, Linux VST3 where applicable), including scan/load/playback, automation record/playback, save/close/reopen/restore, offline versus realtime where practical, sample-rate/buffer changes, stop/all-notes-off/panic, and editor open/close during playback. Record unavailable checks explicitly.
 
-Use `scripts/install-local-plugins.sh build Debug --dry-run` for preflight and `scripts/install-local-plugins.sh build Debug` for an authorized local install. This replaces installed Synthia AU/VST3 bundles. Do not replace a running host's plugin or clear its caches without coordinating the validation session. Debug source bundles are:
+On macOS, use `scripts/install-local-plugins.sh build Debug --dry-run` for preflight and `scripts/install-local-plugins.sh build Debug` for an authorized local install. This replaces installed Synthia AU/VST3 bundles. Do not replace a running host's plugin or clear its caches without coordinating the validation session. Debug source bundles are:
 
 - `build/SynthiaPlugin_artefacts/Debug/AU/Synthia.component`
 - `build/SynthiaPlugin_artefacts/Debug/VST3/Synthia.vst3`

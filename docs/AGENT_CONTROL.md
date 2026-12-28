@@ -1,20 +1,34 @@
 # Local control for SynthiaRender
 
-Each process owns one Init patch. Send one JSON object per line on stdin and read one response per request on stdout. Keep the process alive to edit and render the same patch. Closing stdin ends the session. The renderer uses the existing JUCE parameter layout, preset manager and SynthEngine. It opens no editor, audio device or network listener and has no connection to a running host.
+Each process starts with one Init patch. In `--control` mode, send one JSON object per line on stdin and read one reply per request on stdout. For [MCP](#mcp-over-stdio), use JSON-RPC. Keep the process alive to edit and render the same patch. Closing stdin ends the session. The renderer uses the existing JUCE parameter layout, preset manager and SynthEngine. It opens no editor, audio device or network listener and has no connection to a running host.
 
 ## Build and try it
 
-Run from the repository root with CMake 3.24+, Ninja, a C++20 compiler and Python 3 for tests. Default configuration fetches pinned JUCE and [nlohmann/json 3.12.0](https://github.com/nlohmann/json/releases/tag/v3.12.0) for strict JSON parsing. For an offline configure, supply both `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE` and `-DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=/absolute/path/to/json` using the respective source trees. Only SynthiaRender links the [MIT-licensed JSON library](third-party/nlohmann-json-license.txt).
+Run from the repository root with Git, CMake 3.24+, Ninja, a C++20 compiler and Python 3 for tests. On macOS install Xcode Command Line Tools. Linux still needs the [JUCE development packages](BUILD_RELEASE.md#experimental-linux-vst3) even when building just the renderer. File operations and the control CTest are implemented for macOS and Linux.
+
+Default configuration fetches pinned JUCE and [nlohmann/json 3.12.0](https://github.com/nlohmann/json/releases/tag/v3.12.0) for strict JSON parsing. For an offline configure, supply both `-DSYNTHIA_JUCE_PATH=/absolute/path/to/JUCE` and `-DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=/absolute/path/to/json` using the respective source trees. Only SynthiaRender links the [MIT-licensed JSON library](third-party/nlohmann-json-license.txt).
+
+If CMake reports a stale JUCE pin or source override, use a fresh build directory or reconfigure the affected directory with `-U SYNTHIA_JUCE_GIT_TAG -U FETCHCONTENT_SOURCE_DIR_JUCE -U FETCHCONTENT_FULLY_DISCONNECTED` to restore the default fetch settings.
 
 ```sh
 cmake -S . -B build/headless -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_OSX_ARCHITECTURES=arm64 -DSYNTHIA_ENABLE_TESTS=ON \
+  -DSYNTHIA_ENABLE_TESTS=ON \
   -DSYNTHIA_ENABLE_COPY_AFTER_BUILD=OFF
-cmake --build build/headless --target SynthiaRender -j 5
-ctest --test-dir build/headless -R '^SynthiaAgentControl$' --output-on-failure
+cmake --build build/headless --target SynthiaRender -j 3
+ctest --test-dir build/headless -R '^SynthiaAgentControl$' --no-tests=error --output-on-failure
 ```
 
-This example plays a single synthetic note, releases it, saves the patch and reloads it. The render response is the JSON metrics report. The WAV and preset are the only requested artifacts.
+Put `--control` or `--mcp` first. Try a session without file access. The first reply lists tool schemas and permissions. The next two show the applied and stored level in dB.
+
+```sh
+./build/headless/SynthiaRender --control <<'JSON'
+{"version":1,"op":"capabilities"}
+{"version":1,"op":"apply_batch","values":{"master.level_db":-12}}
+{"version":1,"op":"read","id":"master.level_db"}
+JSON
+```
+
+Now give a new session its own empty directory. This renders one synthetic note with release, saves the sound, resets to Init and reloads it. Expect a 32,192-frame stereo WAV, a preset and a final level of −12 dB. Metrics come back in the render reply.
 
 ```sh
 out=$(mktemp -d "$PWD/build/control.XXXXXX")
@@ -27,15 +41,17 @@ out=$(mktemp -d "$PWD/build/control.XXXXXX")
 {"version":1,"op":"init"}
 {"version":1,"op":"validate_preset","path":"Example.SynthiaPreset"}
 {"version":1,"op":"load_preset","path":"Example.SynthiaPreset"}
+{"version":1,"op":"read","id":"master.level_db"}
 JSON
 ```
 
 ## Control v1
 
-Start with `{"version":1,"op":"capabilities"}` for the product version, preset version, file permissions, limits and tool input schemas. For the CLI add `op` to each tool's arguments. Unknown operations, extra fields, duplicate object keys and unsupported versions fail. A failed request leaves the session available for subsequent requests. Each request is independent.
+Include `"version":1` in every call. For the CLI, put the operation name in `op`. Unknown operations, extra fields, duplicate object keys and unsupported versions fail. A failed request leaves the session available for subsequent requests. Successful edits persist until the patch changes or the process exits.
 
 | Operation | Arguments besides version | Result |
 | --- | --- | --- |
+| `capabilities` | None | Product and preset versions, limits, file permissions and tool input schemas |
 | `describe_parameters` | None | Registry IDs, names, groups, types, physical bounds, interval, units, choices, defaults, automation and preset flags, current values |
 | `read` | `id` | Current value keyed by ID |
 | `apply_batch` | Nonempty `values` map keyed by ID | Applied values after JUCE interval snapping and float conversion. The whole map must pass before any edit takes effect. Use JSON booleans, exact choice strings and physical numbers. Bounds are checked at the registry’s float precision, as in preset loading. |
@@ -45,6 +61,14 @@ Start with `{"version":1,"op":"capabilities"}` for the product version, preset v
 | `capture_preset` | None | Owned patch document in memory |
 | `save_preset` | `path`, optional `overwrite` | Write the captured sound with user metadata. Browser metadata from imported files is not preserved. |
 | `render` | `path`, `frames`, `events`, optional `tail`, `block_size`, `sample_rate`, `overwrite` | Relative artifact path, total frames, sample rate, block size, channel count, final active voice count, pre-PCM peak and RMS |
+
+Use `describe_parameters` to look up exact IDs and choice strings. For example, this batch combines a physical value, a waveform choice and an [engine switch](ENGINE_OPTIONS.md).
+
+```json
+{"version":1,"op":"apply_batch","values":{"master.level_db":-12,"layer.1.osc.1.waveform":"Saw","engine.curved_envelopes":true}}
+```
+
+A capture contains one patch. Disabled engine switches are omitted and load as off. To carry a patch into another session, use `save_preset` and `load_preset` in the same directory. `load_preset` takes a filename, so it cannot take a capture directly. Banks, DAW state and browser favorites stay outside this API.
 
 Successful replies have `version`, `ok:true` and `result`. For example, a failed batch can return
 
@@ -78,7 +102,7 @@ For replacement, both launch with `--allow-overwrite` and send `"overwrite":true
 
 ## MCP over stdio
 
-Configure a local MCP client with the absolute executable and a dedicated directory. Omit the two directory arguments for an in-memory session.
+For a client that uses `mcpServers`, replace both paths with the absolute executable and an existing dedicated directory. Start with just `["--mcp"]` for in-memory edits. Add `--root` and its path only when you need files, including WAV output.
 
 ```json
 {
@@ -91,10 +115,16 @@ Configure a local MCP client with the absolute executable and a dedicated direct
 }
 ```
 
-The adapter supports MCP 2025-11-25 and 2025-06-18. Initialize, send `notifications/initialized`, then use `tools/list` and `tools/call`. Calls run serially. The adapter exposes no command execution, host integration or background jobs. Use process signals for interruption. For example, send this request after initialization.
+The adapter supports MCP 2025-11-25 and 2025-06-18. Initialize, send `notifications/initialized`, then use `tools/list` and `tools/call`. Calls run serially. The adapter exposes no command execution, host integration or background jobs. Use process signals for interruption.
 
-```json
+Use the operation name as `params.name` and put `version` and the other inputs in `params.arguments`. Omit the CLI’s `op`. To check the connection without a client or file access, run this from the repo root. Expect two replies, one for initialization and one for the edit. The notification has no reply.
+
+```sh
+./build/headless/SynthiaRender --mcp <<'JSON'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"local-check","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"apply_batch","arguments":{"version":1,"values":{"master.level_db":-12}}}}
+JSON
 ```
 
 The CLI reply appears verbatim as `structuredContent` and as serialized text. Failed tool executions set `isError`. Protocol errors use JSON-RPC errors. Stdout carries only protocol traffic. See [validation](VALIDATION.md#local-control) for the executable checks.

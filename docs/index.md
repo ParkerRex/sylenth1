@@ -4,10 +4,10 @@ This directory holds implementation-facing documentation for synthia. `../SPEC.m
 
 ## Start Here
 
-- `../README.md`: project orientation.
+- [README](../README.md) includes a [prompt for coding agents](../README.md#contribute-with-a-coding-agent).
 - `../SPEC.md`: full product specification.
 - `../CONTEXT.md`: vocabulary and decision lanes.
-- `../AGENTS.md`: workspace rules for coding agents.
+- [AGENTS.md](../AGENTS.md) covers workspace rules for coding agents.
 - [CONTRIBUTING.md](../CONTRIBUTING.md): setup, focused verification, and how to submit a PR.
 - [SCREENSHOTS.md](SCREENSHOTS.md): current interface captures and a simple capture procedure.
 
@@ -18,10 +18,11 @@ This directory holds implementation-facing documentation for synthia. `../SPEC.m
 - `exec-plans/active/2026-10-09-complete-classic-native-rebuild.md`: active implementation and release qualification plan.
 - `ARCHITECTURE.md`: component model, planned code layout, realtime boundaries.
 - [Apple HIG skill](../.codex/skills/apple-hig-expert/SKILL.md): current macOS interface and accessibility guidance adapted to Synthia's classic JUCE editor and host boundaries.
-- `BUILD_RELEASE.md`: optimized macOS bundle builds, local Ableton install, packaging, and release upload handoff.
-- `PRESET_SCHEMA.md`: preset and host-state shape.
+- [Build and release](BUILD_RELEASE.md) covers macOS packaging and [experimental Linux VST3 testing](BUILD_RELEASE.md#experimental-linux-vst3).
+- [Programs and presets](PRESET_SCHEMA.md) covers the browser, audition, file formats and host state.
+- [Engine options](ENGINE_OPTIONS.md) explains the nine switches and preset compatibility.
 - `QUALITY.md`: local formatting, linting, realtime-safety, and build-loop quality gates.
-- `VALIDATION.md`: tests, render fixtures, host checks, and acceptance metrics.
+- [Validation](VALIDATION.md) covers tests, render fixtures, host checks and acceptance metrics.
 - `modern-synthia-baseline.md`: Phase 1 Sylenth rebuild baseline, current gaps, and Phase 2/3 AI roadmap.
 - `PLANS.md`: routing for Programs and ExecPlans.
 - `host-validation/`: Ableton and other host validation notes/templates.
