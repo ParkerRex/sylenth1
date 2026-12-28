@@ -143,6 +143,16 @@ private:
     std::array<OscillatorStack, layerOscillatorCount> layerOscillators;
     std::array<Envelope, layerCount> partAmpEnvelopes;
     std::array<std::array<Filter, 2>, layerCount> partFilters;
+    struct FilterRamp
+    {
+        void target(float next, float previous, int samples) noexcept;
+        float advance(float destination) noexcept;
+
+        float value = 0.0f;
+        float step = 0.0f;
+        int remaining = 0;
+    };
+    std::array<FilterRamp, layerCount> cutoffRamps, resonanceRamps;
     std::array<FilterParameters, layerCount> preparedPartFilters;
     Envelope modEnvelope2;
     Lfo lfo2;

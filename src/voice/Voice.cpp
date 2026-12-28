@@ -11,6 +11,25 @@ namespace
 {
 constexpr float halfPi = 1.57079632679489661923f;
 
+// Compress only the part of the offset above the knee when travel is limited.
+float fitFilterOffset(float amount, float room, float maximum) noexcept
+{
+    const auto knee = 0.65f * room;
+    if (amount <= knee || room >= maximum)
+        return amount;
+    return knee + (amount - knee) * ((room - knee) / (maximum - knee));
+}
+
+float trackingCutoff(float base, float offset) noexcept
+{
+    if (offset <= 0.0f)
+        return base - fitFilterOffset(-offset, base, 72.0f);
+
+    const auto x = offset / 72.0f;
+    const auto shaped = offset * (1.0f - 0.75f * x * (1.0f - x));
+    return base + fitFilterOffset(shaped, 136.0f - base, 72.0f);
+}
+
 LfoShape toLfoShape(LfoShapeChoice choice) noexcept
 {
     switch (choice)
@@ -195,6 +214,8 @@ void Voice::noteOn(int note, float normalizedVelocity, float randomValue,
     stopFadeSamples = 0;
     stopFadeTotalSamples = 0;
     setAllocationIndices(voiceIndex, voiceCount, newUnisonIndex, newUnisonCount);
+    if (shouldRetrigger)
+        modulatorConfigInitialized = false;
     syncModulatorConfig(parameters);
     if (shouldRetrigger)
     {
@@ -320,6 +341,27 @@ StereoFrame Voice::renderSample(const SynthParameters& parameters, const LfoFram
     return renderNative(parameters, monoLfoValue, monoLfo2Value);
 }
 
+void Voice::FilterRamp::target(float next, float previous, int samples) noexcept
+{
+    if (samples == 0)
+    {
+        value = next;
+        remaining = 0;
+    }
+    else if (!exactlyEqual(next, previous))
+    {
+        remaining = samples;
+        step = (next - value) / static_cast<float>(samples);
+    }
+}
+
+float Voice::FilterRamp::advance(float destination) noexcept
+{
+    if (remaining > 0)
+        value = --remaining == 0 ? destination : value + step;
+    return value;
+}
+
 void Voice::syncModulatorConfig(const SynthParameters& parameters) noexcept
 {
     for (std::size_t part = 0; part < partAmpEnvelopes.size(); ++part)
@@ -330,10 +372,20 @@ void Voice::syncModulatorConfig(const SynthParameters& parameters) noexcept
         settings.selfOscillation = true;
         settings.nativeTopology = true;
         settings.trackingFilter = parameters.filterControl.trackingFilter;
-        settings.cutoffSemitones += parameters.filterControl.cutoffSemitones;
+        const auto& shared = parameters.filterControl;
+        settings.cutoffSemitones = settings.trackingFilter
+            ? trackingCutoff(settings.cutoffSemitones, shared.cutoffSemitones)
+            : settings.cutoffSemitones + shared.cutoffSemitones;
         settings.keytrack = clampFast(settings.keytrack + parameters.filterControl.keytrack, -1.0f, 2.0f);
-        settings.resonance = clampUnitFast(settings.resonance + parameters.filterControl.resonance);
+        const auto extra = settings.trackingFilter
+            ? fitFilterOffset(shared.resonance, 1.0f - settings.resonance, 1.0f) : shared.resonance;
+        settings.resonance = clampUnitFast(settings.resonance + extra);
         settings.drive = clampUnitFast(settings.drive + parameters.filterControl.drive);
+        const auto& previous = preparedPartFilters[part];
+        const auto samples = settings.trackingFilter && modulatorConfigInitialized && previous.trackingFilter
+            ? std::max(1, static_cast<int>(sampleRate * 0.020)) : 0;
+        cutoffRamps[part].target(settings.cutoffSemitones, previous.cutoffSemitones, samples);
+        resonanceRamps[part].target(settings.resonance, previous.resonance, samples);
         preparedPartFilters[part] = settings;
         for (auto& channel : partFilters[part]) channel.prepareBlock(settings);
     }
@@ -450,6 +502,13 @@ StereoFrame Voice::renderNative(const SynthParameters& parameters, const LfoFram
     {
         const auto part = static_cast<std::size_t>(partIndex);
         const auto& layer = parameters.layers[part];
+        // Advance the controls even while muted. Audio-rate modulation is added afterwards.
+        auto settings = preparedPartFilters[part];
+        if (settings.trackingFilter)
+        {
+            settings.cutoffSemitones = cutoffRamps[part].advance(settings.cutoffSemitones);
+            settings.resonance = resonanceRamps[part].advance(settings.resonance);
+        }
         if (layer.mute || (solo && !layer.solo)) continue;
         StereoFrame input;
         if (layer.input == FilterInput::A || layer.input == FilterInput::AB) input = sourceParts[0];
@@ -459,7 +518,6 @@ StereoFrame Voice::renderNative(const SynthParameters& parameters, const LfoFram
             input.right += sourceParts[1].right;
         }
         const auto filterOffset = static_cast<std::size_t>(20 + partIndex * 3);
-        auto settings = preparedPartFilters[part];
         settings.resonance = clampUnitFast(settings.resonance + nativeModulation[filterOffset + 1]
                                            + destination(NativeModDestination::FilterResonanceAB));
         settings.drive = clampUnitFast(settings.drive + nativeModulation[filterOffset + 2]);

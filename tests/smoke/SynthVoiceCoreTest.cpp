@@ -166,6 +166,96 @@ bool testBassRetrigger()
     return true;
 }
 
+bool testSharedFilterTravel()
+{
+    for (const bool resonance : { false, true })
+    {
+        const auto render = [resonance](float control, bool tracking) {
+            synth::SynthParameters parameters;
+            parameters.layers[1].mute = true;
+            auto& filter = parameters.layers[0].filter;
+            filter.cutoffSemitones = resonance ? 56.0f : 96.0f;
+            filter.resonance = resonance ? 0.45f : 0.1f;
+            parameters.filterControl.trackingFilter = tracking;
+            parameters.filterControl.cutoffSemitones = resonance ? 0.0f : (control - 0.5f) * 144.0f;
+            parameters.filterControl.resonance = resonance ? control : 0.0f;
+            synth::Voice voice;
+            voice.prepare(48000.0);
+            voice.noteOn(45, 0.75f, 0.0f, 0, 1, parameters, false, true);
+            std::vector<float> samples(4096);
+            for (auto& sample : samples)
+                sample = voice.renderSample(parameters).left;
+            return samples;
+        };
+        if (render(0.8f, false) != render(1.0f, false))
+            return false;
+        auto previous = render(0.8f, true);
+        for (const auto next : { 0.85f, 0.90f, 0.95f, 1.0f })
+        {
+            auto current = render(next, true);
+            double difference = 0.0;
+            for (std::size_t i = 0; i < current.size(); ++i)
+                difference += std::abs(current[i] - previous[i]);
+            if (!std::isfinite(difference) || difference < 0.001)
+                return false;
+            previous = std::move(current);
+        }
+    }
+    return true;
+}
+
+bool testHeldFilterSweep()
+{
+    for (const int rate : { 44100, 48000, 96000 })
+    {
+        synth::SynthParameters parameters;
+        parameters.layers[1].mute = true;
+        parameters.layers[0].filter.cutoffSemitones = 40.0f;
+        parameters.filterControl.trackingFilter = true;
+        synth::Voice held, reference;
+        for (auto* voice : { &held, &reference })
+        {
+            voice->prepare(rate);
+            voice->noteOn(45, 0.75f, 0.0f, 0, 1, parameters, false, true);
+            for (int i = 0; i < rate / 10; ++i)
+                voice->renderSample(parameters);
+        }
+
+        auto changed = parameters;
+        changed.filterControl.cutoffSemitones = 60.0f;
+        changed.filterControl.resonance = 0.4f;
+        double early = 0.0, late = 0.0;
+        for (int i = 0; i < rate / 20; ++i)
+        {
+            if (i % 64 == 0)
+                held.syncModulators(changed);
+            const auto delta = std::abs(held.renderSample(changed).left - reference.renderSample(parameters).left);
+            if (!std::isfinite(delta))
+                return false;
+            if (i < rate / 1000)
+                early += delta;
+            if (i >= rate / 25 && i < rate / 25 + rate / 1000)
+                late += delta;
+        }
+        if (late < 0.01 || early > late * 0.15)
+            return false;
+
+        // Both attacks must use the new target once the 2 ms retrigger blend ends.
+        reference.syncModulators(changed);
+        for (int i = 0; i < 64; ++i)
+            reference.renderSample(changed);
+        for (auto* voice : { &held, &reference })
+            voice->noteOn(48, 0.75f, 0.0f, 0, 1, changed, false, true);
+        for (int i = 0; i < rate / 100; ++i)
+        {
+            const auto delta = std::abs(held.renderSample(changed).left - reference.renderSample(changed).left);
+            if (i > rate / 300 && delta > 0.00001f)
+                return false;
+        }
+    }
+    return true;
+}
+
 bool testAllocator()
 {
     synth::VoiceAllocator allocator(4);
@@ -293,6 +383,18 @@ int main()
     if (!testBassRetrigger())
     {
         std::cerr << "Discontinuous or silent bass retrigger.\n";
+        return 1;
+    }
+
+    if (!testSharedFilterTravel())
+    {
+        std::cerr << "Shared cutoff or resonance lost upper travel or changed classic mode.\n";
+        return 1;
+    }
+
+    if (!testHeldFilterSweep())
+    {
+        std::cerr << "Shared filter edit jumped or stalled on a sustained note.\n";
         return 1;
     }
 
