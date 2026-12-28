@@ -1,5 +1,7 @@
 #include "PluginEditor.h"
 
+#include "EngineModes.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -852,6 +854,14 @@ public:
         setSize(canvasWidth, canvasHeight);
         selectedPart = owner.getSelectedPart();
         buildControls();
+        addChildComponent(engineModes);
+        engineModes.setBounds(getLocalBounds());
+        engineModes.onClose = [this] {
+            engineModes.setVisible(false);
+            for (auto& control : controls) control->setVisible(true);
+            for (auto& item : actions) item->setVisible(true);
+            if (isShowing()) engineAction->grabKeyboardFocus();
+        };
         if (const auto* spec = synth::findParameterSpec("master.level_db"))
             readoutValue = formattedValue(*spec, owner.getEffectiveParameterValue("master.level_db"));
         startTimerHz(12);
@@ -867,6 +877,7 @@ public:
     void mouseUp(const juce::MouseEvent&) override;
     void setPart(int part)
     {
+        if (engineModes.isVisible()) return;
         const auto next = juce::jlimit(0, 1, part);
         if (next != selectedPart)
         {
@@ -924,6 +935,8 @@ private:
     SynthAudioProcessor& owner;
     std::vector<std::unique_ptr<ClassicParameterControl>> controls;
     std::vector<std::unique_ptr<ClassicAction>> actions;
+    EngineModes engineModes { owner };
+    ClassicAction* engineAction = nullptr;
     std::vector<Caption> captions;
     std::map<std::string, float> sectionClipboard;
     juce::String clipboardSection;
@@ -1098,6 +1111,11 @@ void SynthAudioProcessorEditor::ClassicSurface::buildControls()
     add("filter_control.warm_drive", "Warm Drive", Style::Switch, 162, 309, 23, 20);
     add("filter_control.keytrack", "KEY TRACK", Style::Knob, 193, 293, 45, 52);
 
+    engineAction = action("ENGINE", 767, 311, 98, 23, [this] {
+        for (auto& control : controls) control->setVisible(false);
+        for (auto& item : actions) item->setVisible(false);
+        engineModes.open();
+    }, false, "Engine modes");
     add("layer.1.level_db", "Mix A", Style::Fader, 681, 170, 30, 79);
     add("layer.2.level_db", "Mix B", Style::Fader, 711, 170, 30, 79);
     add("master.level_db", "Main Volume", Style::Fader, 759, 170, 30, 79);
@@ -1603,6 +1621,7 @@ void SynthAudioProcessorEditor::ClassicSurface::timerCallback()
     const auto bindingState = (owner.getEffectiveParameterValue("global.sync") >= 0.5f ? 1 : 0)
         | (owner.getEffectiveParameterValue("lfo.free") >= 0.5f ? 2 : 0)
         | (owner.getEffectiveParameterValue("lfo.2.free") >= 0.5f ? 4 : 0);
+    if (engineModes.isVisible()) return;
     if (controlBindingState != bindingState || lastProgramIndex != owner.getCurrentProgram())
     {
         buildControls();

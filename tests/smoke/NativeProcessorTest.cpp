@@ -401,6 +401,44 @@ bool overwriteUpdatesStoredBaseline()
         && parameterMatches(restored, octave, 2.0f) && !restored.getPresetWorkflowSnapshot().dirty;
 }
 
+bool engineSwitchesFollowHost()
+{
+    SynthAudioProcessor processor;
+    std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+    if (!editor) return false;
+    editor->setVisible(false);
+    editor->addToDesktop(juce::ComponentPeer::windowIsTemporary);
+    auto* action = findAccessibleControl(*editor, "Engine modes");
+    auto* panel = findAccessibleControl(*editor, "Engine options");
+    if (!action || !panel || panel->getComponent().isVisible()) return false;
+    auto* trigger = &action->getComponent();
+    const auto now = juce::Time::getCurrentTime();
+    const juce::Point<float> point { 12.0f, 10.0f };
+    trigger->mouseDown({ juce::Desktop::getInstance().getMainMouseSource(), point, juce::ModifierKeys::leftButtonModifier,
+                         0, 0, 0, 0, 0, trigger, trigger, now, point, now, 1, false });
+    if (!panel->getComponent().isVisible() || trigger->isVisible()) return false;
+    int count = 0;
+    for (const auto& spec : synth::getParameterSpecs())
+    {
+        if (!spec.id.starts_with("engine.")) continue;
+        auto* handler = findAccessibleControl(panel->getComponent(), spec.name);
+        auto* parameter = processor.getValueTreeState().getParameter(spec.id);
+        if (!handler || !parameter || handler->getRole() != juce::AccessibilityRole::toggleButton)
+            return false;
+        auto* button = dynamic_cast<juce::ToggleButton*>(&handler->getComponent());
+        if (!button || button->getToggleState() || !parameterMatches(processor, spec.id.c_str(), 0.0f))
+            return false;
+        AccessibilityGestureRecorder gestures(*parameter);
+        button->setToggleState(true, juce::sendNotificationSync);
+        if (!gestures.completed(1) || !parameterMatches(processor, spec.id.c_str(), 1.0f)) return false;
+        parameter->setValueNotifyingHost(0.0f);
+        if (button->getToggleState()) return false;
+        ++count;
+    }
+    return count == 9 && panel->getComponent().keyPressed(juce::KeyPress(juce::KeyPress::escapeKey))
+        && !panel->getComponent().isVisible() && trigger->isVisible();
+}
+
 bool invalidBankBaselinePreservesLiveState()
 {
     juce::TemporaryFile bank(".SynthiaBank");
@@ -1086,6 +1124,7 @@ int main()
     check(rejectedOverwritePreservesPreset(), "rejected overwrite preserves preset bytes and reloadability");
     check(restoreDiscardsOldMappedControllers(), "restore cancels stale CC while accepting fresh input");
     check(queuedControllerKeepsOriginalTarget(), "queued CC cannot move to a new MIDI target");
+    check(engineSwitchesFollowHost(), "engine switches reflect host updates and send a single gesture");
     check(sharedMidiMapPreservesOtherInstances(), "MIDI Learn and Forget preserve other instances' mappings");
     check(overwriteUpdatesStoredBaseline(), "saved baseline survives navigation, host restore and Reset");
     check(invalidBankBaselinePreservesLiveState(), "malformed bank baseline preserves live program and Reset");

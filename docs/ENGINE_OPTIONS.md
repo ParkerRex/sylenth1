@@ -1,6 +1,13 @@
 # Optional engine modes
 
-Choose these switches from the host's automation parameter list or use
+Click **ENGINE** below the mixer to change the nine options. The panel groups
+them by tone, motion and drive, and space. Each switch follows host automation.
+Use Tab to move between switches and Space to toggle. Close or Escape returns
+to the instrument.
+
+![Engine panel with three options enabled](assets/screenshots/engine-options.png)
+
+You can also choose the switches from the host's automation parameter list or use
 `apply_batch` in [agent control](AGENT_CONTROL.md). Each defaults to off,
 including when loading a session or preset saved before the switch existed.
 The switches save with the sound. Existing knob ranges and IDs stay the same.
