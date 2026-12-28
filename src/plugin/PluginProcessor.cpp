@@ -1086,9 +1086,14 @@ juce::File SynthAudioProcessor::getUserPresetDirectory() const
     return juceFileForPath(synth::defaultUserPresetDirectory());
 }
 
-bool SynthAudioProcessor::loadPresetFile(const juce::File& file, juce::String& message)
+bool SynthAudioProcessor::loadPresetFile(const juce::File& file, juce::String& message, std::optional<int> expectedSlot)
 {
     const juce::ScopedLock operationLock(programLock);
+    if (expectedSlot && *expectedSlot != getCurrentProgram())
+    {
+        message = "Program changed. Check the destination and try again.";
+        return false;
+    }
     const auto result = synth::preparePresetState(parameters, file.getFullPathName().toStdString());
     if (!result.loaded)
     {

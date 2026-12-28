@@ -104,6 +104,9 @@ struct PresetCompareSlot
     PresetStateFingerprint fingerprint;
 };
 
+std::optional<PresetSummary> readPresetSummary(const std::filesystem::path& path,
+                                               PresetSource source,
+                                               const std::vector<std::string>& favoriteKeys);
 std::vector<PresetSummary> scanPresetDirectory(const std::filesystem::path& directory, bool factory);
 std::vector<PresetSummary> scanPresetDirectory(const std::filesystem::path& directory,
                                                PresetSource source,

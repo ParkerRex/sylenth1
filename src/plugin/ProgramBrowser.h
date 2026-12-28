@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PluginProcessor.h"
+#include "PresetLibrary.h"
 
 #include <array>
 #include <functional>
@@ -9,12 +9,31 @@
 class ProgramBrowser final : public juce::Component
 {
 public:
-    explicit ProgramBrowser(SynthAudioProcessor& processor) : owner(processor)
+    explicit ProgramBrowser(SynthAudioProcessor& processor, PresetLibrary::Paths paths = {})
+        : owner(processor), library(owner, paths), favoritesFile(std::move(paths.favorites))
     {
         setTitle("Bank programs");
         setOpaque(true);
         setWantsKeyboardFocus(true);
         setFocusContainerType(FocusContainerType::keyboardFocusContainer);
+        setup(favorite, "Favorite", { 446, 10, 98, 32 });
+        favorite.onClick = [this] { toggleFavorite(); };
+        setup(jump, "Next favorite", { 550, 10, 122, 32 });
+        jump.onClick = [this] {
+            for (int i = 1; i <= owner.getNumPrograms(); ++i)
+            {
+                const auto slot = (selected + i) % owner.getNumPrograms();
+                if (isFavorite(slot)) { select(slot); return; }
+            }
+            error = "No bank favorites";
+            repaint();
+        };
+        setup(files, "Library", { 680, 10, 104, 32 });
+        files.onClick = [this] { showFiles(true); };
+        library.setBounds(0, 0, 908, 591);
+        library.onClose = [this] { close(); };
+        library.onBack = [this] { showFiles(false); };
+        addChildComponent(library);
         setup(done, "Close", { 794, 10, 98, 32 });
         done.onClick = [this] { close(); };
         for (int i = 0; i < pageCount; ++i)
@@ -37,6 +56,7 @@ public:
 
     void open()
     {
+        favorites = synth::readFavoritePresetKeys(favoritesFile);
         error.clear();
         showPage(owner.getCurrentProgram() / pageSize);
         setVisible(true);
@@ -47,6 +67,7 @@ public:
     void refresh()
     {
         if (!isVisible()) return;
+        if (library.isVisible()) { library.refresh(); return; }
         const auto current = owner.getCurrentProgram();
         if (selected != current)
         {
@@ -62,6 +83,7 @@ public:
 
     bool keyPressed(const juce::KeyPress& key) override
     {
+        if (library.isVisible()) return false;
         if (key == juce::KeyPress::escapeKey || key == juce::KeyPress::returnKey) close();
         else if (key == juce::KeyPress::pageUpKey) showPage((page + pageCount - 1) % pageCount);
         else if (key == juce::KeyPress::pageDownKey) showPage((page + 1) % pageCount);
@@ -79,7 +101,7 @@ public:
         g.drawText("PRESETS", 18, 8, 118, 36, juce::Justification::centredLeft);
         g.setFont(juce::FontOptions(16.0f));
         g.setColour(juce::Colour(0xffefbf6d));
-        g.drawText(error.isEmpty() ? selection : error, 140, 8, 640, 36, juce::Justification::centredLeft);
+        g.drawText(error.isEmpty() ? selection : error, 140, 8, 296, 36, juce::Justification::centredLeft);
     }
 
 private:
@@ -100,11 +122,38 @@ private:
         addAndMakeVisible(button);
     }
 
+    std::string favoriteKey(int slot) const
+    {
+        return "program-" + std::to_string(slot) + "-" + owner.getProgramName(slot).toStdString();
+    }
+
+    bool isFavorite(int slot) const
+    {
+        return std::find(favorites.begin(), favorites.end(), favoriteKey(slot)) != favorites.end();
+    }
+
+    void toggleFavorite()
+    {
+        if (selected != owner.getCurrentProgram()) return;
+        std::string problem;
+        if (!synth::setPresetFavorite(favoritesFile, favoriteKey(selected), !isFavorite(selected), problem))
+            error = juce::String(problem);
+        else
+        {
+            error.clear();
+            favorites = synth::readFavoritePresetKeys(favoritesFile);
+        }
+        showPage(page);
+    }
+
     void showPage(int index)
     {
         page = index;
         ticks = 0;
         selected = owner.getCurrentProgram();
+        favorite.setToggleState(isFavorite(selected), juce::dontSendNotification);
+        favorite.setButtonText(isFavorite(selected) ? "Favorited" : "Favorite");
+        favorite.setTitle(isFavorite(selected) ? "Unfavorite program" : "Favorite program");
         selection = number(selected) + "   " + owner.getProgramName(selected);
         for (int i = 0; i < pageCount; ++i)
             pages[static_cast<std::size_t>(i)].setToggleState(page == i, juce::dontSendNotification);
@@ -112,7 +161,7 @@ private:
         {
             const auto slot = page * pageSize + i;
             auto& button = entries[static_cast<std::size_t>(i)];
-            const auto name = number(slot) + "   " + owner.getProgramName(slot);
+            const auto name = number(slot) + (isFavorite(slot) ? " * " : "   ") + owner.getProgramName(slot);
             if (button.getButtonText() != name)
             {
                 button.setButtonText(name);
@@ -124,9 +173,24 @@ private:
         repaint();
     }
 
+    void showFiles(bool enabled)
+    {
+        for (auto* child : getChildren())
+            if (child != &library) child->setVisible(!enabled);
+        if (enabled)
+            library.open();
+        else
+        {
+            library.setVisible(false);
+            showPage(owner.getCurrentProgram() / pageSize);
+            if (isShowing()) grabKeyboardFocus();
+        }
+    }
+
     void close()
     {
         setVisible(false);
+        if (library.isVisible()) showFiles(false);
         if (onClose) onClose();
     }
 
@@ -156,7 +220,11 @@ private:
     }
 
     SynthAudioProcessor& owner;
-    juce::TextButton done;
+    PresetLibrary library;
+    const std::filesystem::path favoritesFile;
+    std::vector<std::string> favorites;
+    juce::TextButton favorite, jump;
+    juce::TextButton done, files;
     std::array<juce::TextButton, pageCount> pages;
     std::array<juce::TextButton, pageSize> entries;
     int selected = -1, page = 0, ticks = 0;

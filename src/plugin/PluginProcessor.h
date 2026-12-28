@@ -113,7 +113,7 @@ public:
     std::vector<PresetListItem> getPresetList() const;
     std::optional<PresetListItem> getPresetListItemForFile(const juce::File& file) const;
     juce::File getUserPresetDirectory() const;
-    bool loadPresetFile(const juce::File& file, juce::String& message);
+    bool loadPresetFile(const juce::File& file, juce::String& message, std::optional<int> expectedSlot = std::nullopt);
     bool savePresetFile(const juce::File& file, const juce::String& displayName, juce::String& message);
     bool savePresetFile(const juce::File& file, const synth::PresetWriteOptions& options, juce::String& message);
     bool initializeCurrentPreset(juce::String& message);

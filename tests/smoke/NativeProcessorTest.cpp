@@ -1,4 +1,5 @@
 #include "../../src/plugin/PluginProcessor.h"
+#include "../../src/plugin/ProgramBrowser.h"
 
 #include <cmath>
 #include <iostream>
@@ -66,6 +67,94 @@ private:
     int starts = 0, ends = 0, changes = 0;
     bool active = false, valid = true;
 };
+
+bool browseOwnedFiles()
+{
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("SynthiaLibrary", "", true);
+    if (!root.createDirectory().wasOk()) return false;
+    struct Cleanup
+    {
+        juce::File directory;
+        ~Cleanup() { directory.deleteRecursively(); }
+    } cleanup { root };
+
+    const auto user = root.getChildFile("User");
+    const auto extra = root.getChildFile("More");
+    const auto file = extra.getChildFile("Nested/Own.SynthiaPreset");
+    const auto favorites = root.getChildFile("Favorites.json");
+    const auto folder = root.getChildFile("ExtraPresetFolder.txt");
+    SynthAudioProcessor source;
+    juce::String message;
+    if (!user.createDirectory().wasOk() || !file.getParentDirectory().createDirectory().wasOk()
+        || !folder.replaceWithText(extra.getFullPathName())
+        || !writeParameter(source, "layer.1.osc.1.octave", 2.0f)
+        || !source.savePresetFile(file, "Owned test", message))
+        return false;
+
+    SynthAudioProcessor target;
+    PresetLibrary::Paths paths { synth::factoryPresetDirectory(), user.getFullPathName().toStdString(),
+                                 favorites.getFullPathName().toStdString() };
+    ProgramBrowser bank(target, paths);
+    const auto bankPress = [&](const juce::String& title) {
+        for (auto* control : bank.getChildren())
+            if (control->getTitle() == title)
+                if (auto* key = dynamic_cast<juce::TextButton*>(control))
+                {
+                    key->onClick();
+                    return true;
+                }
+        return false;
+    };
+    bank.open();
+    if (!bankPress("Favorite program") || !target.selectProgram(1, message)) return false;
+    bank.open();
+    if (!bankPress("Next favorite") || target.getCurrentProgram() != 0 || !bankPress("Unfavorite program"))
+        return false;
+    PresetLibrary library(target, paths);
+    const auto button = [&library](const juce::String& name) -> juce::TextButton* {
+        for (auto* c : library.getChildren())
+            if (c->isVisible() && c->isEnabled() && c->getTitle() == name)
+                return dynamic_cast<juce::TextButton*>(c);
+        return nullptr;
+    };
+    const auto press = [&button](const juce::String& name) {
+        auto* control = button(name);
+        if (control == nullptr) return false;
+        control->onClick();
+        return true;
+    };
+    const auto ready = [&] {
+        for (int i = 0; i < 1000; ++i)
+        {
+            library.refresh();
+            if (button("Refresh") != nullptr) return true;
+            juce::Thread::sleep(5);
+        }
+        return false;
+    };
+    library.open();
+    if (!ready() || !press("My sounds") || !press("Favorite Owned test") || !press("Refresh")
+        || !ready() || !press("Favorites") || !press("Owned test") || target.getCurrentPresetName() != "Init"
+        || !parameterMatches(target, "layer.1.osc.1.octave", 0.0f))
+        return false;
+
+    const auto content = file.loadFileAsString();
+    if (!file.replaceWithText("{}") || !press("Load into 001") || target.getCurrentPresetName() != "Init"
+        || !file.replaceWithText(content) || !target.selectProgram(1, message)
+        || target.loadPresetFile(file, message, 0) || !target.selectProgram(0, message)
+        || !press("Load into 001") || target.getCurrentPresetName() != "Owned test"
+        || !press("Unfavorite Owned test") || button("Owned test") != nullptr
+        || !press("Forget") || !ready() || !press("My sounds") || button("Owned test") != nullptr
+        || file.loadFileAsString() != content)
+        return false;
+    juce::MemoryBlock state;
+    target.getStateInformation(state);
+    if (!file.deleteFile()) return false;
+    SynthAudioProcessor restored;
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    return restored.getCurrentPresetName() == "Owned test"
+        && parameterMatches(restored, "layer.1.osc.1.octave", 2.0f);
+}
 
 bool browseBank(SynthAudioProcessor& processor, juce::Component& editor)
 {
@@ -1114,6 +1203,7 @@ int main()
     check(overwriteUpdatesStoredBaseline(), "saved baseline survives navigation, host restore and Reset");
     check(invalidBankBaselinePreservesLiveState(), "malformed bank baseline preserves live program and Reset");
     check(longPresetNameRoundTrip(), "round-trip long preset display name through host state");
+    check(browseOwnedFiles(), "library filters, favorites, explicit loading and self-contained recall");
     check(hostTailIncludesDelayedRelease(), "host tail covers the delayed release");
     check(overlappingKeyboardNotes(true, false), "keyboard release preserves the host note");
     check(overlappingKeyboardNotes(false, false), "host release preserves the keyboard note");
