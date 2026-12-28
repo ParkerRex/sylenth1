@@ -1,8 +1,8 @@
 #include "OscillatorStack.h"
+#include "ExactComparison.h"
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 
 namespace synth
 {
@@ -116,7 +116,7 @@ OscillatorStack::StereoSample OscillatorStack::renderNative(float midiNote,
     const auto note = midiNote + static_cast<float>(parameters.octave * 12 + parameters.note)
         + parameters.fineCents * 0.01f + pitchModSemitones;
     // Cache only the conversion. Every detuned voice still advances at audio rate.
-    if (!nativePitchValid || !std::equal_to<float> {}(nativePitch, note))
+    if (!nativePitchValid || !exactlyEqual(nativePitch, note))
     {
         nativePitch = note;
         nativePitchValid = std::isfinite(note);
@@ -127,7 +127,7 @@ OscillatorStack::StereoSample OscillatorStack::renderNative(float midiNote,
     const auto gain = 0.7f * clampFast(parameters.level, 0.0f, 4.0f) * inverseSqrtForCount(count);
     const auto spread = clampUnitFast(parameters.stereo);
     const auto phaseOffset = clampFast(phaseModDegrees, -720.0f, 720.0f) / 360.0f;
-    if (cachedNativePanCount != count || cachedNativePan != parameters.pan || cachedNativeStereo != spread)
+    if (cachedNativePanCount != count || !exactlyEqual(cachedNativePan, parameters.pan) || !exactlyEqual(cachedNativeStereo, spread))
     {
         cachedNativePanCount = count;
         cachedNativePan = parameters.pan;
@@ -146,7 +146,7 @@ OscillatorStack::StereoSample OscillatorStack::renderNative(float midiNote,
     for (int index = 0; index < count; ++index)
     {
         auto& storedPhase = phases[static_cast<std::size_t>(index)];
-        auto phase = phaseOffset == 0.0f ? storedPhase : wrapUnit(storedPhase + phaseOffset);
+        auto phase = exactlyEqual(phaseOffset, 0.0f) ? storedPhase : wrapUnit(storedPhase + phaseOffset);
         const auto increment = clampFast(nativeBaseIncrement * detuneRatios[static_cast<std::size_t>(index)],
                                          1.0f / rate, 0.45f);
         const auto triangle = [increment](float position) noexcept {

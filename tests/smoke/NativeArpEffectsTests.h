@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../src/dsp/ExactComparison.h"
 #include "NativeArchitectureTests.h"
 #include "../../src/dsp/Arpeggiator.h"
 #include "../../src/dsp/fx/FxChain.h"
@@ -144,7 +145,7 @@ inline bool velocityAndChordRelease()
     const auto off = chord.processSample(state, 8000.0);
     return off.noteOffCount == 3 && off.noteOnCount == 0
         && off.noteOffNumbers[0] == 60 && off.noteOffNumbers[1] == 64 && off.noteOffNumbers[2] == 67
-        && chord.getStepVelocity() == 0.0f;
+        && synth::exactlyEqual(chord.getStepVelocity(), 0.0f);
 }
 
 inline bool tiedSequenceRetainsNotes()
@@ -243,7 +244,7 @@ inline bool independentDelayAndWidth()
     }
     state.fx.enabled = false;
     const auto bypass = chain.process({ 0.1f, -0.2f }, state);
-    return heard && bypass.left == 0.1f && bypass.right == -0.2f;
+    return heard && synth::exactlyEqual(bypass.left, 0.1f) && synth::exactlyEqual(bypass.right, -0.2f);
 }
 
 inline bool reverbEarlyDiffusion()

@@ -1,8 +1,8 @@
 #include "SynthEngine.h"
+#include "ExactComparison.h"
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 #include <limits>
 
 namespace synth
@@ -402,7 +402,7 @@ bool SynthEngine::setParameters(const SynthParameters& newParameters) noexcept
         masterCurrentGain = targetGain;
         masterGainInitialized = true;
     }
-    if (masterTargetGain != targetGain) masterSmoothingRemaining = masterSmoothingSamples;
+    if (!exactlyEqual(masterTargetGain, targetGain)) masterSmoothingRemaining = masterSmoothingSamples;
     masterTargetGain = targetGain;
     parameters.portamentoMode = static_cast<PortamentoMode>(std::clamp(static_cast<int>(parameters.portamentoMode), 0, 1));
     parameters.pitchBendRange = std::clamp(finiteOr(parameters.pitchBendRange, 2.0f), 0.0f, 24.0f);
@@ -445,7 +445,7 @@ bool SynthEngine::setParameters(const SynthParameters& newParameters) noexcept
         auto& mask = parameters.transMod.destinationMasks[active];
         mask = 0;
         for (std::size_t i = 0; i < slot.nativeDepths.size(); ++i)
-            if (!std::equal_to<float> {}(slot.nativeDepths[i], 0.0f))
+            if (!exactlyEqual(slot.nativeDepths[i], 0.0f))
                 mask |= std::uint64_t { 1 } << i;
     }
     parameters.transMod.activeSlotCacheValid = true;

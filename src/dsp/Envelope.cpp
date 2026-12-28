@@ -1,4 +1,5 @@
 #include "Envelope.h"
+#include "ExactComparison.h"
 
 #include <algorithm>
 #include <cmath>
@@ -26,14 +27,14 @@ void Envelope::setSettings(EnvelopeSettings newSettings) noexcept
         return;
     }
 
-    if (stage == EnvelopeStage::Sustain && newSettings.sustain != settings.sustain)
+    if (stage == EnvelopeStage::Sustain && !exactlyEqual(newSettings.sustain, settings.sustain))
         sustainSamplesRemaining = static_cast<int>(samplesForMs(3.0f));
 
     const auto previousReleaseSamples = releaseSamples;
     settings = newSettings;
     updateCachedRates();
     // Keep the completed fraction of the release when its duration changes.
-    if (stage == EnvelopeStage::Release && releaseSamples != previousReleaseSamples)
+    if (stage == EnvelopeStage::Release && !exactlyEqual(releaseSamples, previousReleaseSamples))
         releaseSamplesElapsed *= releaseSamples / previousReleaseSamples;
 }
 

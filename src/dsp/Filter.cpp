@@ -1,8 +1,8 @@
 #include "Filter.h"
+#include "ExactComparison.h"
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 
 namespace synth
 {
@@ -220,7 +220,7 @@ void Filter::processStereo(Filter& right, float& leftInput, float& rightInput, f
 
     // Only resonance and drive can change between block updates. A reset
     // invalidates cachedDriveAmount, forcing preparation on the next sample.
-    if (!std::equal_to<float> {}(cachedDriveAmount, settings.drive) || !std::equal_to<float> {}(cachedResonance, settings.resonance))
+    if (!exactlyEqual(cachedDriveAmount, settings.drive) || !exactlyEqual(cachedResonance, settings.resonance))
     {
         prepareBlock(settings);
         right.prepareBlock(settings);
