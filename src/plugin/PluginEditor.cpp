@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "ProgramBrowser.h"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +13,8 @@ namespace
 {
 constexpr int canvasWidth = 908;
 constexpr int canvasHeight = 591;
+const juce::Rectangle<int> programNameBounds { 358, 160, 232, 18 };
+const juce::Rectangle<int> programMenuBounds { 286, 180, 85, 17 };
 const auto graphite = juce::Colour(0xff292b2c);
 const auto silver = juce::Colour(0xffd0d4d2);
 const auto lettering = juce::Colour(0xffe7e5dc);
@@ -850,6 +853,9 @@ public:
     explicit ClassicSurface(SynthAudioProcessor& processor) : owner(processor)
     {
         setSize(canvasWidth, canvasHeight);
+        addChildComponent(browser);
+        browser.setBounds(getLocalBounds());
+        browser.onClose = [this] { showControls(true); };
         selectedPart = owner.getSelectedPart();
         buildControls();
         if (const auto* spec = synth::findParameterSpec("master.level_db"))
@@ -912,7 +918,17 @@ private:
     void lfo(int number, int x);
     void lcdControls();
     void sectionMenu(const juce::String& title, const std::vector<std::string>& prefixes);
-    void programMenu();
+    void showControls(bool visible)
+    {
+        for (auto& control : controls) control->setVisible(visible);
+        for (auto& item : actions) item->setVisible(visible);
+    }
+    void openBrowser()
+    {
+        showControls(false);
+        browser.open();
+    }
+    void programMenu(juce::Rectangle<int> anchor);
     void renameProgram();
     void loadFile(bool bank);
     void saveFile(bool bank);
@@ -922,6 +938,7 @@ private:
     void noteAt(juce::Point<float> position);
     int keyboardNoteAt(juce::Point<float> position) const;
     SynthAudioProcessor& owner;
+    ProgramBrowser browser { owner };
     std::vector<std::unique_ptr<ClassicParameterControl>> controls;
     std::vector<std::unique_ptr<ClassicAction>> actions;
     std::vector<Caption> captions;
@@ -1071,6 +1088,7 @@ void SynthAudioProcessorEditor::ClassicSurface::buildControls()
     add("layer." + std::to_string(selectedPart + 1) + ".solo", "Solo", Style::Switch, 569, 4, 22, 19);
     caption("Sync", 617, 4, 39, 18, 12);
     add("global.sync", "Sync", Style::Switch, 656, 3, 24, 21);
+    action("PRESETS", 695, 4, 79, 20, [this] { openBrowser(); }, false, "Preset browser");
     oscillator(1, 32);
     oscillator(2, 538);
     const auto layer = "layer." + std::to_string(selectedPart + 1) + ".";
@@ -1139,6 +1157,7 @@ void SynthAudioProcessorEditor::ClassicSurface::buildControls()
     caption("N", 865, 543, 9, 12, 8);
     caption("S", 865, 558, 9, 12, 8);
     lcdControls();
+    if (browser.isVisible()) showControls(false);
     if (auto* handler = getAccessibilityHandler()) handler->notifyAccessibilityEvent(juce::AccessibilityEvent::structureChanged);
 }
 
@@ -1151,7 +1170,9 @@ void SynthAudioProcessorEditor::ClassicSurface::lcdControls()
             announce("Program", message); }, true, "Program bank " + juce::String(bank + 1), true)->setSelected(owner.getCurrentProgram() / 128 == bank);
     action("<", 591, 160, 15, 18, [this] { juce::String message; owner.previousProgram(message); announce("Program", message); }, true, "Previous program");
     action(">", 607, 160, 15, 18, [this] { juce::String message; owner.nextProgram(message); announce("Program", message); }, true, "Next program");
-    action("MENU", 286, 180, 85, 17, [this] { programMenu(); }, true, "Program menu");
+    action("MENU", programMenuBounds.getX(), programMenuBounds.getY(),
+           programMenuBounds.getWidth(), programMenuBounds.getHeight(),
+           [this] { programMenu(programMenuBounds); }, true, "Program menu");
     const std::array<juce::String, 8> names { "ARPEG", "DISTORT", "PHASER", "CHORUS", "EQ", "DELAY", "REVERB", "COMPRESS" };
     const std::array<juce::String, 8> pageTitles { "Arpeggiator", "Distortion", "Phaser", "Chorus", "Equalizer", "Delay", "Reverb", "Compressor" };
     const std::array<std::string, 8> enabled { "arp.enabled", "fx.saturation_enabled", "fx.phaser_enabled", "fx.chorus_enabled", "fx.eq_enabled", "fx.delay_enabled", "fx.reverb_enabled", "fx.compressor_enabled" };
@@ -1314,7 +1335,7 @@ void SynthAudioProcessorEditor::ClassicSurface::paint(juce::Graphics& g)
     g.drawRect(286, 160, 337, 164, 1);
     g.drawVerticalLine(372, 179, 324);
     g.drawHorizontalLine(197, 286, 623);
-    recessedField(g, { 358, 160, 232, 18 }, juce::Colour(0xff638ba0));
+    recessedField(g, programNameBounds.toFloat(), juce::Colour(0xff638ba0));
     const auto program = owner.getCurrentProgram();
     drawText(g, juce::String(program % 128 + 1).paddedLeft('0', 3) + ": " + owner.getCurrentPresetName(),
              { 361, 160, 229, 18 }, 12, juce::Colour(0xffe1edf1), juce::Justification::centred, true);
@@ -1441,7 +1462,8 @@ void SynthAudioProcessorEditor::ClassicSurface::mouseDown(const juce::MouseEvent
         else if (event.position.x >= 103 && event.position.x <= 120) draggingWheel = 1;
         if (draggingWheel >= 0) mouseDrag(event);
     }
-    if (juce::Rectangle<int>(358, 160, 232, 18).contains(event.position.toInt())) programMenu();
+    if (programNameBounds.contains(event.position.toInt()))
+        programMenu(programNameBounds);
 }
 void SynthAudioProcessorEditor::ClassicSurface::mouseDrag(const juce::MouseEvent& event)
 {
@@ -1504,9 +1526,10 @@ void SynthAudioProcessorEditor::ClassicSurface::sectionMenu(const juce::String& 
                            safe->announce(title, result == 1 ? "Copied" : (result == 2 ? "Pasted" : "Reset"));
                        });
 }
-void SynthAudioProcessorEditor::ClassicSurface::programMenu()
+void SynthAudioProcessorEditor::ClassicSurface::programMenu(juce::Rectangle<int> anchor)
 {
     juce::PopupMenu menu;
+    menu.addItem(14, "Preset browser...");
     menu.addItem(1, "Initialize program");
     menu.addItem(2, "Reset program");
     menu.addItem(3, "Randomize program");
@@ -1528,7 +1551,10 @@ void SynthAudioProcessorEditor::ClassicSurface::programMenu()
         programs.addItem(1000 + program, juce::String(program + 1).paddedLeft('0', 3) + ": " + owner.getProgramName(program),
                          true, program == owner.getCurrentProgram());
     menu.addSubMenu("Select program", programs);
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+    const auto options = juce::PopupMenu::Options().withTargetComponent(this)
+                                                   .withTargetScreenArea(localAreaToGlobal(anchor))
+                                                   .withParentComponent(this);
+    menu.showMenuAsync(options,
                        [safe = juce::Component::SafePointer<ClassicSurface>(this)](int result) {
                            if (safe == nullptr || result == 0) return;
                            juce::String message;
@@ -1545,6 +1571,7 @@ void SynthAudioProcessorEditor::ClassicSurface::programMenu()
                            else if (result == 11) safe->saveFile(true);
                            else if (result == 12) safe->owner.requestPanic();
                            else if (result == 13) safe->renameProgram();
+                           else if (result == 14) safe->openBrowser();
                            else if (result >= 1000) safe->owner.selectProgram(result - 1000, message);
                            if (message.isNotEmpty()) safe->announce("Program", message);
                        });
@@ -1599,6 +1626,7 @@ void SynthAudioProcessorEditor::ClassicSurface::saveFile(bool bank)
 
 void SynthAudioProcessorEditor::ClassicSurface::timerCallback()
 {
+    browser.refresh();
     if (owner.getSelectedPart() != selectedPart) setPart(owner.getSelectedPart());
     const auto bindingState = (owner.getEffectiveParameterValue("global.sync") >= 0.5f ? 1 : 0)
         | (owner.getEffectiveParameterValue("lfo.free") >= 0.5f ? 2 : 0)
