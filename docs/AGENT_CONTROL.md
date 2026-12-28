@@ -84,7 +84,7 @@ For example, send these edits in order.
 {"version":1,"op":"apply_batch","values":{"master.level_db":13}}
 ```
 
-The CLI replies are also the two MCP `structuredContent` objects. The level stays at −12 dB after the second call.
+The CLI replies are also the two MCP `structuredContent` objects. The example rounds the level to −12 dB. Floating-point conversion can return a value such as `-12.000000953674316`. The second call leaves that value unchanged.
 
 ```jsonl
 {"version":1,"ok":true,"result":{"master.level_db":-12.0}}

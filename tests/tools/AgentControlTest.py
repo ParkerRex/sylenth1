@@ -62,11 +62,11 @@ class ControlTest(unittest.TestCase):
         return responses
 
     @contextmanager
-    def session(self, protocol, *, files=False):
+    def session(self, protocol, *, root=None):
         """Feed replies back into the same CLI or MCP process."""
         args = [RENDERER, "--mcp" if protocol else "--control"]
-        if files:
-            args.extend(["--root", self.root])
+        if root is not None:
+            args.extend(["--root", root])
         with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True, cwd=self.root) as process:
             def send(request):
@@ -426,7 +426,9 @@ class ControlTest(unittest.TestCase):
 
         expected = None
         for protocol in TRANSPORTS:
-            with self.subTest(protocol=protocol), self.session(protocol, files=True) as call:
+            folder = self.root / (protocol or "cli")
+            folder.mkdir()
+            with self.subTest(protocol=protocol), self.session(protocol, root=folder) as call:
                 cap = call("capabilities")
                 schemas = {t["name"]: t["outputSchema"] for t in cap["result"]["tools"]}
                 validators = {}
@@ -456,9 +458,13 @@ class ControlTest(unittest.TestCase):
                 for name, reply in replies.items():
                     self.assertTrue(reply["ok"], name)
                     validators[name].validate(reply)
-                self.assertEqual(replies["apply_batch"]["result"], edits)
+                applied = replies["apply_batch"]["result"]
+                self.assertEqual(applied.keys(), edits.keys())
+                self.assertAlmostEqual(applied[LEVEL], edits[LEVEL], delta=1e-5)
+                self.assertIs(applied[MODE], True)
+                self.assertEqual(applied["layer.1.osc.1.waveform"], "Pulse")
                 self.assertGreater(replies["render"]["result"]["rms"], 0)
-                self.assertEqual(len(self.audio("note.wav")), 8192)
+                self.assertEqual(len(self.audio(folder / "note.wav")), 8192)
                 failed = call("apply_batch", values={LEVEL: 13})
                 self.assertEqual(failed["error"]["code"], "range")
                 validators["apply_batch"].validate(failed)
@@ -471,8 +477,6 @@ class ControlTest(unittest.TestCase):
                 self.assertFalse(validators["render"].is_valid({**replies["render"], "result": metrics}))
                 error = {**failed["error"], "field": 42}
                 self.assertFalse(validators["apply_batch"].is_valid({**failed, "error": error}))
-                (self.root / path).unlink()
-                (self.root / "note.wav").unlink()
 
     def test_mcp_uses_cli_contract(self):
         def rpc(i, method, **params):
