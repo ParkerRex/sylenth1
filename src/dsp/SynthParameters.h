@@ -635,6 +635,8 @@ struct SynthParameters
     QualityParameters quality;
     PerformanceState performance;
     float tempoBpm = 128.0f;
+    bool fourierWaves = false;
+    bool spreadUnison = false;
 };
 
 struct PatchCostEstimate

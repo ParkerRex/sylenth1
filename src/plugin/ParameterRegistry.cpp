@@ -425,6 +425,10 @@ std::vector<ParameterSpec> buildSpecs()
     specs.back().auVersionHint = 5;
     specs.push_back(boolParam("engine.progressive_distortion", "Progressive Distortion", "engine", false));
     specs.back().auVersionHint = 5;
+    specs.push_back(boolParam("engine.fourier_waves", "Fourier Waves", "engine", false));
+    specs.back().auVersionHint = 5;
+    specs.push_back(boolParam("engine.spread_unison", "Spread Unison", "engine", false));
+    specs.back().auVersionHint = 5;
     return specs;
 }
 } // namespace

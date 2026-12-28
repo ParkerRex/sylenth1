@@ -423,8 +423,11 @@ StereoFrame Voice::renderNative(const SynthParameters& parameters, const LfoFram
             oscillatorParameters.level *= decibelsToGain(clampFast(nativeModulation[offset + 1], -24.0f, 24.0f));
             oscillatorParameters.pan = clampFast(oscillatorParameters.pan + nativeModulation[offset + 2], -1.0f, 1.0f);
             oscillatorParameters.detune = clampUnitFast(oscillatorParameters.detune + nativeModulation[offset + 3]);
-            const auto frame = layerOscillators[static_cast<std::size_t>(index)].renderNative(note, oscillatorParameters,
-                                                                                              pitch + clampFast(nativeModulation[offset], -96.0f, 96.0f), nativeModulation[offset + 4]);
+            const auto frame = layerOscillators[static_cast<std::size_t>(index)].renderNative(
+                note, oscillatorParameters, pitch + clampFast(nativeModulation[offset], -96.0f, 96.0f),
+                nativeModulation[offset + 4], parameters.spreadUnison ? unisonIndex : 0,
+                parameters.spreadUnison ? std::min(parameters.unisonCount, unisonCount) : 1,
+                parameters.fourierWaves, parameters.spreadUnison);
             sourceParts[part].left += frame.left;
             sourceParts[part].right += frame.right;
         }

@@ -64,6 +64,67 @@ int clampIntFast(int value, int minimum, int maximum) noexcept
 
     return value;
 }
+// A shared Fourier bank, built before processing. Both tables in each
+// crossfade contain only partials below Nyquist, even during pitch bends.
+struct SawBank
+{
+    static constexpr int length = 8192;
+    static constexpr int limits[] {
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24,
+        28, 32, 36, 40, 44, 48, 56, 64, 72, 80, 88, 96, 112, 128, 144,
+        160, 176, 192, 224, 256, 288, 320, 352, 384, 448, 512, 576, 640, 704, 768
+    };
+    static constexpr int rows = static_cast<int>(std::size(limits));
+    float waves[rows][length + 1] {};
+    int rowForCount[limits[rows - 1] + 1] {};
+
+    SawBank()
+    {
+        double sine[length];
+        for (int i = 0; i < length; ++i)
+            sine[i] = -2.0 * std::sin(6.283185307179586 * i / length) / 3.141592653589793;
+        double sum[length] {};
+        int harmonic = 1;
+        for (int row = 0; row < rows; ++row)
+        {
+            for (; harmonic <= limits[row]; ++harmonic)
+            {
+                rowForCount[harmonic] = harmonic == limits[row] ? row : row - 1;
+                const double weight = 1.0 / harmonic;
+                for (int i = 0; i < length; ++i)
+                    sum[i] += sine[(i * harmonic) % length] * weight;
+            }
+            for (int i = 0; i < length; ++i)
+                waves[row][i] = static_cast<float>(sum[i]);
+        }
+    }
+
+    void select(float increment, int& row, float& fade) const noexcept
+    {
+        const auto count = 0.5f / std::max(1.0e-9f, increment);
+        row = count >= limits[rows - 1] ? rows - 1
+            : std::max(1, rowForCount[static_cast<int>(count)]);
+        const auto next = row == rows - 1 ? 832 : limits[row + 1];
+        fade = std::clamp((count - static_cast<float>(limits[row]))
+            / static_cast<float>(next - limits[row]), 0.0f, 1.0f);
+    }
+
+    float read(float phase, int row, float fade) const noexcept
+    {
+        const auto x = std::isfinite(phase) ? phase * length : 0.0f;
+        const auto i = static_cast<int>(x) & (length - 1);
+        const auto f = x - static_cast<int>(x);
+        const auto sample = [&](const float* wave) { return wave[i] + f * (wave[i + 1] - wave[i]); };
+        const auto lo = sample(waves[row - 1]);
+        return lo + fade * (sample(waves[row]) - lo);
+    }
+};
+
+const SawBank& sawBank()
+{
+    static const SawBank bank;
+    return bank;
+}
 } // namespace
 
 void OscillatorStack::prepare(double newSampleRate) noexcept
@@ -71,6 +132,7 @@ void OscillatorStack::prepare(double newSampleRate) noexcept
     sampleRate = std::isfinite(newSampleRate) && newSampleRate > 0.0 ? newSampleRate : 44100.0;
     cachedBaseFrequencyValid = false;
     nativePitchValid = false;
+    (void) sawBank();
     reset(0.0f);
 }
 
@@ -105,7 +167,9 @@ void OscillatorStack::resetNativePhase(float normalizedPhase) noexcept
 }
 
 OscillatorStack::StereoSample OscillatorStack::renderNative(float midiNote,
-                                                            const LayerOscillatorParameters& parameters, float pitchModSemitones, float phaseModDegrees) noexcept
+                                                            const LayerOscillatorParameters& parameters,
+                                                            float pitchModSemitones, float phaseModDegrees,
+                                                            int copyIndex, int copies, bool fourier, bool spreadCopies) noexcept
 {
     StereoSample output;
     const auto count = clampIntFast(parameters.voices, 0, maxStackCount);
@@ -115,7 +179,6 @@ OscillatorStack::StereoSample OscillatorStack::renderNative(float midiNote,
     const auto rate = static_cast<float>(sampleRate);
     const auto note = midiNote + static_cast<float>(parameters.octave * 12 + parameters.note)
         + parameters.fineCents * 0.01f + pitchModSemitones;
-    // Cache only the conversion. Every detuned voice still advances at audio rate.
     if (!nativePitchValid || !exactlyEqual(nativePitch, note))
     {
         nativePitch = note;
@@ -123,26 +186,43 @@ OscillatorStack::StereoSample OscillatorStack::renderNative(float midiNote,
         nativeBaseIncrement = clampFast(midiNoteToHz(note), 1.0f, rate * 0.45f) / rate;
     }
     const auto detune = clampUnitFast(parameters.detune);
-    updateDetuneRatios(count, detune);
-    const auto gain = 0.7f * clampFast(parameters.level, 0.0f, 4.0f) * inverseSqrtForCount(count);
+    // Interleave the copies within one pitch and stereo span, as for a single larger stack.
+    copies = clampIntFast(copies, 1, maxStackCount);
+    copyIndex = clampIntFast(copyIndex, 0, copies - 1);
+    const int total = count * copies;
+    updateDetuneRatios(count, detune, copyIndex, copies);
+    auto gain = 0.7f * clampFast(parameters.level, 0.0f, 4.0f) * inverseSqrtForCount(count);
+    if (copies > 1)
+    {
+        // The allocator already normalizes independent voices. At zero spread the copies
+        // sum coherently. Fade out the extra compensation over the first cent per side.
+        const auto coherence = 1.0f - std::min(1.0f, detuneOffsetCents(1, 2, detune));
+        gain *= 1.0f + coherence * (inverseSqrtForCount(copies) - 1.0f);
+    }
     const auto spread = clampUnitFast(parameters.stereo);
     const auto phaseOffset = clampFast(phaseModDegrees, -720.0f, 720.0f) / 360.0f;
-    if (cachedNativePanCount != count || !exactlyEqual(cachedNativePan, parameters.pan) || !exactlyEqual(cachedNativeStereo, spread))
+    if (cachedNativePanCount != count || !exactlyEqual(cachedNativePan, parameters.pan)
+        || !exactlyEqual(cachedNativeStereo, spread) || cachedSpanPan != spreadCopies)
     {
         cachedNativePanCount = count;
+        cachedSpanPan = spreadCopies;
         cachedNativePan = parameters.pan;
         cachedNativeStereo = spread;
         for (int index = 0; index < count; ++index)
         {
-            const auto voicePan = count > 1
-                ? (2.0f * static_cast<float>(index) / static_cast<float>(count - 1) - 1.0f) * spread
+            const auto position = index * copies + copyIndex;
+            const auto voicePan = total > 1
+                ? (2.0f * static_cast<float>(position) / static_cast<float>(total - 1) - 1.0f) * spread
                 : 0.0f;
-            const auto pan = clampFast(parameters.pan + voicePan, -1.0f, 1.0f);
+            const auto centre = clampFast(parameters.pan, -1.0f, 1.0f);
+            const auto pan = spreadCopies ? centre + voicePan * (1.0f - std::abs(centre))
+                                          : clampFast(parameters.pan + voicePan, -1.0f, 1.0f);
             const auto angle = (pan + 1.0f) * pi * 0.25f;
             nativePanLeft[static_cast<std::size_t>(index)] = pan >= 1.0f ? 0.0f : std::cos(angle);
             nativePanRight[static_cast<std::size_t>(index)] = pan <= -1.0f ? 0.0f : std::sin(angle);
         }
     }
+    const auto* bank = fourier ? &sawBank() : nullptr;
     for (int index = 0; index < count; ++index)
     {
         auto& storedPhase = phases[static_cast<std::size_t>(index)];
@@ -162,17 +242,37 @@ OscillatorStack::StereoSample OscillatorStack::renderNative(float midiNote,
                 + 4.0f * correction(position) - 4.0f * correction(position + 0.5f);
         };
         auto value = 0.0f;
+        // The increment includes pitch modulation, sample rate and detune.
+        // Match it exactly. Phase and the two sample interpolations stay live.
+        auto& blend = sawBlends[static_cast<std::size_t>(index)];
+        const auto saw = [&](float position) noexcept {
+            if (bank == nullptr)
+                return renderSaw(position, increment);
+            if (!exactlyEqual(blend.increment, increment))
+            {
+                bank->select(increment, blend.row, blend.fade);
+                blend.increment = increment;
+            }
+            return bank->read(position, blend.row, blend.fade);
+        };
+        // The difference between two ramp phases is a DC-free pulse.
+        const auto pulse = [&](float width) noexcept {
+            if (bank == nullptr)
+                return renderPulse(phase, increment, width) + (1.0f - 2.0f * width);
+            const auto shifted = phase < width ? phase + (1.0f - width) : phase - width;
+            return saw(shifted) - saw(phase);
+        };
         switch (parameters.waveform)
         {
-            case OscillatorSlotWaveform::Saw: value = renderSaw(phase, increment); break;
-            case OscillatorSlotWaveform::Pulse: value = renderPulse(phase, increment, 0.5f); break;
-            case OscillatorSlotWaveform::HalfPulse: value = renderPulse(phase, increment, 0.25f) + 0.5f; break;
-            case OscillatorSlotWaveform::QuarterPulse: value = renderPulse(phase, increment, 0.125f) + 0.75f; break;
+            case OscillatorSlotWaveform::Saw: value = saw(phase); break;
+            case OscillatorSlotWaveform::Pulse: value = pulse(0.5f); break;
+            case OscillatorSlotWaveform::HalfPulse: value = pulse(0.25f); break;
+            case OscillatorSlotWaveform::QuarterPulse: value = pulse(0.125f); break;
             case OscillatorSlotWaveform::Noise: value = renderNoise(); break;
             case OscillatorSlotWaveform::Sine: value = std::sin(2.0f * pi * phase); break;
             case OscillatorSlotWaveform::Triangle: value = triangle(phase); break;
             case OscillatorSlotWaveform::SawTriangle:
-                value = 0.5f * (renderSaw(phase, increment) + triangle(phase));
+                value = 0.5f * (saw(phase) + triangle(phase));
                 break;
         }
         advancePhase(storedPhase, increment);
@@ -525,9 +625,17 @@ float OscillatorStack::detuneOffsetCents(int index, int count, float detune) noe
     return normalizedIndex * cents;
 }
 
-void OscillatorStack::updateDetuneRatios(int stackCount, float stackDetune) noexcept
+void OscillatorStack::updateDetuneRatios(int stackCount, float stackDetune, int copyIndex, int copies) noexcept
 {
-    if (cachedDetuneStackCount == stackCount && std::abs(cachedDetuneAmount - stackDetune) <= 0.000001f)
+    if (cachedCopyIndex != copyIndex || cachedCopies != copies)
+    {
+        cachedCopies = copies;
+        cachedCopyIndex = copyIndex;
+        cachedDetuneStackCount = -1;
+        cachedNativePanCount = -1;
+    }
+    if (cachedDetuneStackCount == stackCount
+        && std::abs(cachedDetuneAmount - stackDetune) <= 0.000001f)
         return;
 
     cachedDetuneStackCount = stackCount;
@@ -536,7 +644,7 @@ void OscillatorStack::updateDetuneRatios(int stackCount, float stackDetune) noex
     cachedDetunedMasterIncrement = -1.0f;
     for (int i = 0; i < stackCount; ++i)
     {
-        const auto cents = detuneOffsetCents(i, stackCount, stackDetune);
+        const auto cents = detuneOffsetCents(i * copies + copyIndex, stackCount * copies, stackDetune);
         detuneRatios[static_cast<std::size_t>(i)] = std::pow(2.0f, cents / 1200.0f);
     }
 }
