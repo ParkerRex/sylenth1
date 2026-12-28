@@ -45,11 +45,23 @@ public:
         }
         setup(prev, "Previous", { 16, 545, 105, 32 }, [this] { changePage(-1); });
         setup(next, "Next", { 225, 545, 88, 32 }, [this] { changePage(1); });
+        setup(listen, "Audition", { 526, 545, 163, 32 }, [this] {
+            if (owner.isAuditioning()) owner.stopAudition();
+            else if (selected >= 0)
+            {
+                const auto& item = results[static_cast<size_t>(selected)];
+                if (!owner.startAudition(juce::File(item.path.string())))
+                    message = "Cannot audition. Check the file and host audio.";
+                else message.clear();
+            }
+            updateControls();
+        });
         setup(load, "Load", { 699, 545, 193, 32 }, [this] { loadSelected(); });
         forget.setTooltip("Forget the extra folder without deleting any files");
     }
 
-    ~PresetLibrary() override { cancelled->store(true); }
+    ~PresetLibrary() override { cancelled->store(true); owner.stopAudition(); }
+    void visibilityChanged() override { if (!isVisible()) owner.stopAudition(); }
     std::function<void()> onBack, onClose;
 
     void open()
@@ -69,7 +81,7 @@ public:
             message = catalog.status;
             filter();
         }
-        if (slot != owner.getCurrentProgram()) updateControls();
+        if (slot != owner.getCurrentProgram() || owner.isAuditioning() != listen.getToggleState()) updateControls();
     }
 
     bool keyPressed(const juce::KeyPress& key) override
@@ -81,6 +93,7 @@ public:
         {
             if (results.empty()) return true;
             const auto i = selected < 0 ? page * rows : selected + (key == juce::KeyPress::downKey ? 1 : -1);
+            owner.stopAudition();
             selected = juce::jlimit(0, static_cast<int>(results.size()) - 1, i);
             page = selected / rows;
             message.clear();
@@ -213,6 +226,7 @@ private:
 
     void filter()
     {
+        owner.stopAudition();
         synth::PresetBrowserFilter request;
         request.searchText = search.getText().trim().toStdString();
         request.includeFactory = tab != 2;
@@ -228,6 +242,7 @@ private:
 
     void changePage(int delta)
     {
+        owner.stopAudition();
         page = juce::jlimit(0, lastPage(), page + delta);
         selected = -1;
         message.clear();
@@ -237,6 +252,7 @@ private:
     void choose(int row)
     {
         if (page * rows + row >= static_cast<int>(results.size())) return;
+        owner.stopAudition();
         selected = page * rows + row;
         message.clear();
         updateControls();
@@ -264,9 +280,13 @@ private:
 
     void loadSelected()
     {
+        owner.stopAudition();
         if (selected < 0 || slot != owner.getCurrentProgram()) { updateControls(); return; }
         const auto& item = results[static_cast<size_t>(selected)];
-        if (owner.loadPresetFile(juce::File(item.path.string()), message, slot))
+        const juce::File file(item.path.string());
+        if (!file.existsAsFile() || file.isSymbolicLink() || file.getSize() > 1024 * 1024)
+            message = "Preset unavailable. Refresh the library.";
+        else if (owner.loadPresetFile(file, message, slot))
             message = "Loaded " + owner.getCurrentPresetName() + " into " + juce::String(slot + 1).paddedLeft('0', 3);
         repaint();
     }
@@ -308,6 +328,10 @@ private:
         load.setButtonText("Load into " + juce::String(slot + 1).paddedLeft('0', 3));
         load.setTitle(load.getButtonText());
         load.setEnabled(selected >= 0);
+        listen.setEnabled(selected >= 0);
+        listen.setToggleState(owner.isAuditioning(), juce::dontSendNotification);
+        listen.setButtonText(listen.getToggleState() ? "Stop" : "Audition");
+        listen.setTitle(listen.getButtonText());
         forget.setEnabled(!pending.valid() && extra != juce::File());
         folder.setEnabled(!pending.valid());
         rescan.setEnabled(!pending.valid());
@@ -317,7 +341,7 @@ private:
     static constexpr int rows = 12;
     SynthAudioProcessor& owner;
     const Paths paths;
-    juce::TextButton back, done, folder, forget, rescan, prev, next, load;
+    juce::TextButton back, done, folder, forget, rescan, prev, next, load, listen;
     std::array<juce::TextButton, 4> tabs;
     std::array<juce::TextButton, rows> entries, stars;
     juce::TextEditor search;

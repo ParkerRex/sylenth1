@@ -7,6 +7,7 @@
 #include "../modulation/ModulationRouteModel.h"
 #include "../presets/PresetManager.h"
 #include "ParameterRegistry.h"
+#include "PresetAudition.h"
 
 #include <array>
 #include <atomic>
@@ -17,9 +18,15 @@
 
 class SynthAudioProcessor final : public juce::AudioProcessor, private juce::Timer, private juce::AudioProcessorValueTreeState::Listener
 {
+    struct SnapshotOnly {};
 public:
+    explicit SynthAudioProcessor(SnapshotOnly, std::filesystem::path mapFile);
     explicit SynthAudioProcessor(std::filesystem::path mapFile = synth::defaultMidiControllerMapFile());
     ~SynthAudioProcessor() override;
+
+    bool startAudition(const juce::File& file = {});
+    void stopAudition() noexcept { audition.stop(); }
+    bool isAuditioning() const noexcept { return audition.active(); }
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -452,6 +459,7 @@ private:
                           int activeVoices, bool usesMonoLfo) noexcept;
 
     juce::AudioProcessorValueTreeState parameters;
+    PresetAudition audition;
     synth::SynthEngine engine;
     const synth::SynthParameters parameterDefaults {};
     RawParameterPointers raw;

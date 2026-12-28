@@ -45,7 +45,11 @@ Choose **PRESETS** or **MENU → Preset browser** to browse the current bank. Ea
 
 **Library** shows the factory files and your own `.SynthiaPreset` files. Use **My sounds** for user files, **Add folder** for one additional directory, and **Forget** to remove its location without deleting files. The browser scans up to 4096 entries per root, skips symlinks and files larger than 1 MiB, and shows only validated presets. Search by name, category or tag. File favorites are separate from bank bookmarks. Select a row to inspect its path. **Load into** replaces the numbered program and its reset baseline, so save any edits first. **Bank** returns without loading. Single-file loading also remains available in **MENU**.
 
-![Installed Linux VST3 browser with program 003 selected](assets/screenshots/program-browser.png)
+**Audition** plays one C4 through the live output for up to 800 ms. It uses the current sound in the bank view or the selected file in the library. The file preview leaves your bank and host notes intact. Use **Stop** to cancel. Changing the selected file, closing the browser or editor, a transport stop or seek, or a panic also cancels playback. The preview uses an independent engine with a short fade and a peak cap, so it does not measure the final mix level. Hosts must provide live audio callbacks. Offline rendering disables previews.
+
+![Bank bookmarks and audition in the macOS editor](assets/screenshots/program-browser.png)
+
+![The macOS library with factory presets and a locally saved test patch](assets/screenshots/preset-library.png)
 
 Program navigation stores the current edited sound in its program slot before selecting another slot. Changes remain available when returning to that program. The original baseline remains unchanged across navigation, allowing Reset to restore the program's original sound.
 

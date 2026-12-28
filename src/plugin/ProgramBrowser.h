@@ -16,6 +16,14 @@ public:
         setOpaque(true);
         setWantsKeyboardFocus(true);
         setFocusContainerType(FocusContainerType::keyboardFocusContainer);
+        setup(listen, "Audition", { 339, 10, 100, 32 });
+        listen.onClick = [this] {
+            if (owner.isAuditioning()) owner.stopAudition();
+            else if (!owner.startAudition()) error = "Check host audio";
+            else error.clear();
+            updateListen();
+            repaint();
+        };
         setup(favorite, "Favorite", { 446, 10, 98, 32 });
         favorite.onClick = [this] { toggleFavorite(); };
         setup(jump, "Next favorite", { 550, 10, 122, 32 });
@@ -52,6 +60,8 @@ public:
         }
     }
 
+    ~ProgramBrowser() override { owner.stopAudition(); }
+    void visibilityChanged() override { if (!isVisible()) owner.stopAudition(); }
     std::function<void()> onClose;
 
     void open()
@@ -67,7 +77,10 @@ public:
     void refresh()
     {
         if (!isVisible()) return;
+        if (!owner.isAuditioning()) previewTicks = 0;
+        else if (++previewTicks > 36) owner.stopAudition(); // Host suspended without audio callbacks.
         if (library.isVisible()) { library.refresh(); return; }
+        if (owner.isAuditioning() != listen.getToggleState()) updateListen();
         const auto current = owner.getCurrentProgram();
         if (selected != current)
         {
@@ -101,7 +114,7 @@ public:
         g.drawText("PRESETS", 18, 8, 118, 36, juce::Justification::centredLeft);
         g.setFont(juce::FontOptions(16.0f));
         g.setColour(juce::Colour(0xffefbf6d));
-        g.drawText(error.isEmpty() ? selection : error, 140, 8, 296, 36, juce::Justification::centredLeft);
+        g.drawText(error.isEmpty() ? selection : error, 140, 8, 191, 36, juce::Justification::centredLeft);
     }
 
 private:
@@ -148,6 +161,7 @@ private:
 
     void showPage(int index)
     {
+        if (page != index) owner.stopAudition();
         page = index;
         ticks = 0;
         selected = owner.getCurrentProgram();
@@ -173,8 +187,16 @@ private:
         repaint();
     }
 
+    void updateListen()
+    {
+        listen.setToggleState(owner.isAuditioning(), juce::dontSendNotification);
+        listen.setButtonText(listen.getToggleState() ? "Stop" : "Audition");
+        listen.setTitle(listen.getButtonText());
+    }
+
     void showFiles(bool enabled)
     {
+        owner.stopAudition();
         for (auto* child : getChildren())
             if (child != &library) child->setVisible(!enabled);
         if (enabled)
@@ -223,7 +245,8 @@ private:
     PresetLibrary library;
     const std::filesystem::path favoritesFile;
     std::vector<std::string> favorites;
-    juce::TextButton favorite, jump;
+    juce::TextButton favorite, jump, listen;
+    int previewTicks = 0;
     juce::TextButton done, files;
     std::array<juce::TextButton, pageCount> pages;
     std::array<juce::TextButton, pageSize> entries;

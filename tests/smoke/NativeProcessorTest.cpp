@@ -68,6 +68,89 @@ private:
     bool active = false, valid = true;
 };
 
+bool waitForPreview(SynthAudioProcessor& processor)
+{
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    for (int step = 0; step < 2000 && processor.isAuditioning(); ++step)
+    {
+        processor.processBlock(buffer, midi);
+        if (buffer.getMagnitude(0, 256) > 1.0e-5f) return true;
+        juce::Thread::sleep(2);
+    }
+    return false;
+}
+
+bool auditionLifecycle()
+{
+    struct Head final : juce::AudioPlayHead
+    {
+        PositionInfo position;
+        juce::Optional<PositionInfo> getPosition() const override { return position; }
+    } head;
+    SynthAudioProcessor processor;
+    if (processor.startAudition()) return false;
+    processor.setPlayHead(&head);
+    processor.prepareToPlay(48000.0, 256);
+    juce::AudioBuffer<float> audio(2, 256);
+    juce::MidiBuffer midi;
+    auto play = [&] { return processor.startAudition() && waitForPreview(processor); };
+    auto silent = [&] {
+        processor.processBlock(audio, midi);
+        return !processor.isAuditioning() && audio.getMagnitude(0, 256) == 0.0f;
+    };
+
+    if (!play() || processor.getDiagnosticsSnapshot().activeVoices != 0) return false;
+    processor.stopAudition();
+    if (!silent() || !play()) return false;
+    processor.reset();
+    if (!silent() || !play()) return false;
+    processor.setNonRealtime(true);
+    if (!silent() || processor.startAudition()) return false;
+    processor.setNonRealtime(false);
+    head.position.setIsPlaying(true);
+    if (!play()) return false;
+    head.position.setIsPlaying(false);
+    if (!silent() || !play()) return false;
+    midi.addEvent(juce::MidiMessage::allSoundOff(1), 0);
+    if (!silent() || !play()) return false;
+    processor.releaseResources();
+    if (processor.isAuditioning() || processor.startAudition()) return false;
+
+    processor.prepareToPlay(44100.0, 256);
+    if (!writeParameter(processor, "arp.enabled", 1.0f) || !writeParameter(processor, "arp.hold", 1.0f)
+        || !play())
+        return false;
+    for (int block = 0; block < 140; ++block)
+    {
+        processor.processBlock(audio, midi);
+        if (!(audio.getMagnitude(0, 256) <= 0.35001f)) return false;
+    }
+    if (!silent() || processor.getDiagnosticsSnapshot().midiEvents != 1) return false;
+
+    processor.prepareToPlay(96000.0, 256);
+    if (!writeParameter(processor, "arp.enabled", 0.0f)) return false;
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+        if (!play()) return false;
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+        processor.processBlock(audio, midi);
+    }
+    for (int block = 0; block < 20; ++block)
+        processor.processBlock(audio, midi);
+    if (processor.isAuditioning() || processor.getDiagnosticsSnapshot().activeVoices != 1
+        || audio.getMagnitude(0, 256) <= 1.0e-5f)
+        return false;
+    midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+    for (int block = 0; block < 512; ++block)
+        processor.processBlock(audio, midi);
+    if (processor.getDiagnosticsSnapshot().activeVoices != 0 || !processor.startAudition()) return false;
+    // Cancel while the worker may still be preparing audio.
+    processor.requestPanic();
+    juce::Thread::sleep(50);
+    return silent();
+}
+
 bool browseOwnedFiles()
 {
     const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("SynthiaLibrary", "", true);
@@ -138,6 +221,10 @@ bool browseOwnedFiles()
         || !parameterMatches(target, "layer.1.osc.1.octave", 0.0f))
         return false;
 
+    target.prepareToPlay(48000.0, 256);
+    if (!press("Audition") || !waitForPreview(target) || target.getCurrentPresetName() != "Init"
+        || !parameterMatches(target, "layer.1.osc.1.octave", 0.0f) || !press("Stop") || target.isAuditioning())
+        return false;
     const auto content = file.loadFileAsString();
     if (!file.replaceWithText("{}") || !press("Load into 001") || target.getCurrentPresetName() != "Init"
         || !file.replaceWithText(content) || !target.selectProgram(1, message)
@@ -1203,6 +1290,7 @@ int main()
     check(overwriteUpdatesStoredBaseline(), "saved baseline survives navigation, host restore and Reset");
     check(invalidBankBaselinePreservesLiveState(), "malformed bank baseline preserves live program and Reset");
     check(longPresetNameRoundTrip(), "round-trip long preset display name through host state");
+    check(auditionLifecycle(), "audition is bounded, cancellable and independent of host MIDI");
     check(browseOwnedFiles(), "library filters, favorites, explicit loading and self-contained recall");
     check(hostTailIncludesDelayedRelease(), "host tail covers the delayed release");
     check(overlappingKeyboardNotes(true, false), "keyboard release preserves the host note");
