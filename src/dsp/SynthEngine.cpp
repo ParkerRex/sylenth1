@@ -601,7 +601,7 @@ void SynthEngine::triggerDirectNoteOn(int midiNote, float velocity) noexcept
 
         auto& refCount = directChordOutputRefCounts[static_cast<std::size_t>(outputNote.note)];
         if (refCount <= 0 || !hasActiveVoiceForNote(outputNote.note))
-            voices.noteOn(outputNote.note, outputNote.velocity, parameters, order + noteIndex);
+            voices.noteOn(outputNote.note, outputNote.velocity, parameters, order + static_cast<std::uint64_t>(noteIndex));
         ++refCount;
     }
 }
@@ -713,7 +713,7 @@ void SynthEngine::restoreChordOutputPriority(int outputNote) noexcept
             const auto& output = input.outputNotes[static_cast<std::size_t>(i)];
             if (output.note != outputNote)
                 continue;
-            const auto order = inputHeldOrder[n] + i;
+            const auto order = inputHeldOrder[n] + static_cast<std::uint64_t>(i);
             if (owner.order == 0 || (parameters.voiceMode == VoiceMode::Poly ? order < owner.order : order > owner.order))
                 owner = { order, output.velocity, outputNote };
             break;

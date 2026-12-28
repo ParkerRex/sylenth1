@@ -21,6 +21,7 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -1215,6 +1216,7 @@ public:
 
     void prepareToPlay(double, int) override {}
     void releaseResources() override {}
+    using juce::AudioProcessor::processBlock;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
     bool isBusesLayoutSupported(const BusesLayout&) const override { return true; }
     juce::AudioProcessorEditor* createEditor() override { return nullptr; }
@@ -1288,6 +1290,7 @@ bool synth::control::applyPreparedStateParameters(const juce::ValueTree& state,
             switch (destination.destination)
             {
                 case synth::ModulationDestination::OscPitch: slot.oscPitchSemitones += amount; break;
+                case synth::ModulationDestination::PulseWidth: slot.pulseWidth += amount; break;
                 case synth::ModulationDestination::FilterCutoff: slot.filterCutoffSemitones += amount; break;
                 case synth::ModulationDestination::AmpLevel: slot.ampLevelDb += amount; break;
                 case synth::ModulationDestination::Pan: slot.pan += amount; break;
@@ -3172,7 +3175,7 @@ int writePatchRecreationSuite(const Options& options)
     for (const auto& patch : patchRecreationCases())
     {
         const auto presetPath = factoryPresetPathForId(patch.id);
-        const auto patchFixture = patch.id == "pad-wide-01" && fixturePath == std::filesystem::path("fixtures/midi/overlap-pluck.mid")
+        const auto patchFixture = std::string_view(patch.id) == "pad-wide-01" && fixturePath == std::filesystem::path("fixtures/midi/overlap-pluck.mid")
             ? std::filesystem::path("fixtures/midi/held-pad-triad.mid")
             : fixturePath;
         const auto reportPath = outputDir / (std::string(patch.id) + "-" + toString(patch.fxMode) + ".json");

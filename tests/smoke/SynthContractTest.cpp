@@ -25,6 +25,7 @@ public:
 
     void prepareToPlay(double, int) override {}
     void releaseResources() override {}
+    using juce::AudioProcessor::processBlock;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
     bool isBusesLayoutSupported(const BusesLayout&) const override { return true; }
     juce::AudioProcessorEditor* createEditor() override { return nullptr; }

@@ -26,6 +26,7 @@ public:
     void reset() override { requestPanic(); }
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
 
+    using juce::AudioProcessor::processBlock;
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
 
     juce::AudioProcessorEditor* createEditor() override;

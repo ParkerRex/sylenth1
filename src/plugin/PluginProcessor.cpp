@@ -988,8 +988,8 @@ synth::SynthParameters SynthAudioProcessor::readParameters(float tempoBpm, bool 
 
 float SynthAudioProcessor::updateTransport(int blockSamples) noexcept
 {
-    const auto* playHead = getPlayHead();
-    const auto position = playHead != nullptr ? playHead->getPosition()
+    const auto* hostPlayHead = getPlayHead();
+    const auto position = hostPlayHead != nullptr ? hostPlayHead->getPosition()
                                               : juce::Optional<juce::AudioPlayHead::PositionInfo> {};
     if (!position)
     {
