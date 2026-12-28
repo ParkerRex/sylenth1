@@ -633,7 +633,15 @@ juce::var currentParameterObject(const juce::AudioProcessorValueTreeState& param
             continue;
 
         if (const auto* parameter = parameters.getParameter(juce::String(spec.id)))
-            object->setProperty(juce::Identifier(spec.id), valueForPreset(spec, *parameter));
+        {
+            const auto value = valueForPreset(spec, *parameter);
+            // Older preset readers reject unknown IDs. Omitted opt-in modes
+            // load as off. Host state is written separately and stays complete.
+            if (spec.group == "engine" && spec.kind == ParameterKind::Bool
+                && spec.defaultValue < 0.5f && !static_cast<bool>(value))
+                continue;
+            object->setProperty(juce::Identifier(spec.id), value);
+        }
     }
 
     return juce::var(object.release());
