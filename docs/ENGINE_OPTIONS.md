@@ -28,3 +28,15 @@ Use a pitch-dependent harmonic bank for saw and pulse waveforms, including the s
 ## Spread Unison (`engine.spread_unison`)
 
 Distribute oscillator copies across a shared detune and stereo span. Pan moves the entire image to either endpoint. With unison off, only the pan law changes for stereo stacks.
+
+## Static Chorus (`engine.static_chorus`)
+
+Override chorus depth with zero while keeping the delay and feedback. Turn this off to restore the automated depth without rescaling it.
+
+## Diffuse Delay (`engine.diffuse_delay`)
+
+Use prewarped feedback filters and three diffusion stages per channel. At full ping-pong spread the first echo starts on the left from the mono sum, then alternates. Opposite-polarity signals cancel at this setting.
+
+## Matrix Room (`engine.matrix_room`)
+
+Add early stereo reflections and feed the eight delayed returns through an orthogonal mixing matrix. Damping follows project sample rate. Changing room or delay mode clears that effect’s history.

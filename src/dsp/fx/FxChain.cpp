@@ -16,6 +16,11 @@ constexpr float maxTempoBpm = 300.0f;
 constexpr float maxTempoSyncedDelaySeconds = 18.0f;
 constexpr float delayTailFloor = 0.001f;
 
+constexpr float roomFeedback(float size) noexcept
+{
+    return 0.45f + 0.37f * size;
+}
+
 float finiteOrZero(float value) noexcept
 {
     return std::isfinite(value) ? value : 0.0f;
@@ -144,7 +149,7 @@ float fxTailLengthSeconds(const SynthParameters& parameters) noexcept
     {
         const auto size = clampUnit(finiteOrZero(fx.reverbDecay));
         const auto loop = 0.0477f * (0.5f + 3.5f * size) + 0.004f;
-        const auto feedback = 0.52f + size * 0.34f;
+        const auto feedback = fx.matrixRoom ? roomFeedback(size) : 0.52f + size * 0.34f;
         reverbTail = std::clamp(finiteOrZero(fx.reverbPreDelayMs), 0.0f, 500.0f) * 0.001f
             + loop * std::ceil(std::log(delayTailFloor) / std::log(feedback)) + 0.22f;
     }
@@ -314,8 +319,12 @@ void FxChain::prepare(double newSampleRate, int newMaxBlockSize)
     chorusRight.prepare(chorusSamples);
     chorusSecondLeft.prepare(chorusSamples);
     chorusSecondRight.prepare(chorusSamples);
-    reverbPreDelayLeft.prepare(secondsToSamples(sampleRate, 0.501f));
-    reverbPreDelayRight.prepare(secondsToSamples(sampleRate, 0.501f));
+    // Preserve the same damping time constant across sample rates.
+    for (std::size_t i = 0; i < dampingTable.size(); ++i)
+        dampingTable[i] = std::pow(0.95f * static_cast<float>(i) / 256.0f,
+                                   44100.0f / static_cast<float>(sampleRate));
+    reverbPreDelayLeft.prepare(secondsToSamples(sampleRate, 0.560f));
+    reverbPreDelayRight.prepare(secondsToSamples(sampleRate, 0.560f));
     // Stagger the short all-pass delays to fill the gaps between early comb returns.
     constexpr std::array<float, 8> diffuserSeconds {
         0.00113f, 0.00203f, 0.00317f, 0.00473f,
@@ -324,8 +333,11 @@ void FxChain::prepare(double newSampleRate, int newMaxBlockSize)
     static_assert(diffuserSeconds.size() == std::tuple_size_v<decltype(reverbDiffusers)>);
     for (std::size_t i = 0; i < reverbDiffusers.size(); ++i)
         reverbDiffusers[i].prepare(secondsToSamples(sampleRate, diffuserSeconds[i]));
+    for (std::size_t i = 0; i < classicDiffusers.size(); ++i)
+        classicDiffusers[i].prepare(secondsToSamples(sampleRate, 0.007f + 0.004f * static_cast<float>(i)));
+    constexpr std::array<float, 6> smearTimes { 0.0031f, 0.0043f, 0.0073f, 0.0089f, 0.0113f, 0.0131f };
     for (std::size_t i = 0; i < delayDiffusers.size(); ++i)
-        delayDiffusers[i].prepare(secondsToSamples(sampleRate, 0.007f + 0.004f * static_cast<float>(i)));
+        delayDiffusers[i].prepare(secondsToSamples(sampleRate, smearTimes[i]));
 
     const std::array<float, 8> combSeconds {
         0.0297f, 0.0371f, 0.0411f, 0.0437f,
@@ -375,6 +387,9 @@ void FxChain::reset() noexcept
     delayLowState = delayHighState = {};
     cachedDelayLowCut = cachedDelayHighCut = cachedAttackMs = cachedReleaseMs = -1.0f;
     smoothedDelayLeft = smoothedDelayRight = 0.0f;
+    for (auto& diffuser : classicDiffusers)
+        diffuser.reset();
+    smearWasActive = false;
     controlsInitialized = globalWasActive = delayWasActive = dualChorusActive = chorusWasActive = false;
     resetDistortion();
     phaserReconstruction.reset();
@@ -837,7 +852,7 @@ FxStereoFrame FxChain::processChorus(FxStereoFrame input, const FxParameters& pa
     dualChorusActive = parameters.chorusDualMode;
     chorusWasActive = true;
     smooth(delay, smoothedChorusDelay);
-    const auto depth = std::clamp(finiteOrZero(parameters.chorusDepthMs), 0.0f, 24.0f);
+    const auto depth = parameters.staticChorus ? 0.0f : std::clamp(finiteOrZero(parameters.chorusDepthMs), 0.0f, 24.0f);
     const auto feedback = std::clamp(finiteOrZero(parameters.chorusFeedback), -0.95f, 0.95f);
     FxStereoFrame wet;
     for (int subsample = 0; subsample < 2; ++subsample)
@@ -898,7 +913,7 @@ FxStereoFrame FxChain::processEq(FxStereoFrame input, const FxParameters& parame
 FxStereoFrame FxChain::processDelay(FxStereoFrame input, const SynthParameters& parameters) noexcept
 {
     const auto& fx = parameters.fx;
-    if (mixStates[3] <= 0.0f)
+    if (mixStates[3] <= 0.0f || diffuseDelay != fx.diffuseDelay)
     {
         if (delayWasActive)
         {
@@ -907,9 +922,15 @@ FxStereoFrame FxChain::processDelay(FxStereoFrame input, const SynthParameters& 
             delayLowState = delayHighState = {};
             for (auto& diffuser : delayDiffusers)
                 diffuser.reset();
+            for (auto& diffuser : classicDiffusers)
+                diffuser.reset();
         }
-        delayWasActive = false;
-        return input;
+        if (diffuseDelay != fx.diffuseDelay)
+            cachedDelayLowCut = cachedDelayHighCut = -1.0f;
+        diffuseDelay = fx.diffuseDelay;
+        delayWasActive = smearWasActive = false;
+        if (mixStates[3] <= 0.0f)
+            return input;
     }
     const auto synced = parameters.sync && fx.delaySync;
     const auto leftTime = synced ? tempoSyncedDelaySeconds(parameters.tempoBpm, fx.delaySyncDivision)
@@ -931,50 +952,111 @@ FxStereoFrame FxChain::processDelay(FxStereoFrame input, const SynthParameters& 
     };
     const auto lowCut = std::clamp(finiteOrZero(fx.delayLowCutHz), 20.0f, 2000.0f);
     const auto highCut = std::clamp(finiteOrZero(fx.delayHighCutHz), 200.0f, 20000.0f);
+    // Prewarped one-pole filters. Keep the requested corner frequencies
+    // consistent across sample rates and avoid level build-up in feedback.
+    const auto coefficient = [&](float hz) {
+        const auto g = std::tan(0.5f * twoPi * std::min(hz / static_cast<float>(sampleRate), 0.48f));
+        return g / (1.0f + g);
+    };
     if (!exactlyEqual(lowCut, cachedDelayLowCut))
     {
         cachedDelayLowCut = lowCut;
-        delayLowCoefficient = 1.0f - std::exp(-twoPi * lowCut / static_cast<float>(sampleRate));
+        if (diffuseDelay)
+            delayLowCoefficient = coefficient(lowCut);
+        else
+            delayLowCoefficient = 1.0f - std::exp(-twoPi * lowCut / static_cast<float>(sampleRate));
     }
     if (!exactlyEqual(highCut, cachedDelayHighCut))
     {
         cachedDelayHighCut = highCut;
-        delayHighCoefficient = 1.0f - std::exp(-twoPi * highCut / static_cast<float>(sampleRate));
+        if (diffuseDelay)
+            delayHighCoefficient = coefficient(highCut);
+        else
+            delayHighCoefficient = 1.0f - std::exp(-twoPi * highCut / static_cast<float>(sampleRate));
     }
-    auto filter = [&](float value, float& low, float& high, DelayBuffer& diffuser) noexcept {
+    const auto smear = clampUnit(finiteOrZero(fx.delaySmear));
+    if (smearWasActive && exactlyEqual(smear, 0.0f))
+        for (auto& diffuser : delayDiffusers)
+            diffuser.reset();
+    smearWasActive = smear > 0.0f;
+    auto filter = [&](float value, float& low, float& high, std::size_t channel) noexcept {
+        if (!diffuseDelay)
+        {
+            auto& diffuser = classicDiffusers[channel];
+            if (lowCut > 20.0f)
+            {
+                low += delayLowCoefficient * (value - low);
+                value -= low;
+            }
+            if (highCut < std::min(20000.0f, static_cast<float>(sampleRate) * 0.45f))
+            {
+                high += delayHighCoefficient * (value - high);
+                value = high;
+            }
+            const auto amount = smear * 0.7f;
+            if (amount > 0.0f)
+            {
+                const auto previous = diffuser.readAtWriteHead();
+                const auto output = previous - value * amount;
+                diffuser.write(value + output * amount);
+                value = output;
+            }
+            return finiteOrZero(value);
+        }
         if (lowCut > 20.0f)
         {
-            low += delayLowCoefficient * (value - low);
-            value -= low;
+            const auto delta = delayLowCoefficient * (value - low);
+            value -= low + delta;
+            low += 2.0f * delta;
         }
+        else
+            low = 0.0f;
         if (highCut < std::min(20000.0f, static_cast<float>(sampleRate) * 0.45f))
         {
-            high += delayHighCoefficient * (value - high);
-            value = high;
+            const auto delta = delayHighCoefficient * (value - high);
+            value = high + delta;
+            high += 2.0f * delta;
         }
-        const auto smear = clampUnit(finiteOrZero(fx.delaySmear)) * 0.7f;
-        if (smear > 0.0f)
+        else
+            high = 0.0f;
+        // Blend progressively so a tiny amount no longer shifts the
+        // entire echo by a diffuser length. Do not retain stale echoes.
+        if (exactlyEqual(smear, 0.0f))
+            return value;
+        auto diffuse = value;
+        for (auto i = channel; i < delayDiffusers.size(); i += 2)
         {
-            const auto previous = diffuser.readAtWriteHead();
-            const auto output = previous - value * smear;
-            diffuser.write(value + output * smear);
-            value = output;
+            auto& line = delayDiffusers[i];
+            const auto output = line.readAtWriteHead() - diffuse * 0.55f;
+            line.write(diffuse + 0.55f * output);
+            diffuse = output;
         }
-        return finiteOrZero(value);
+        return value + smear * (diffuse - value);
     };
-    delayed.left = filter(delayed.left, delayLowState.left, delayHighState.left, delayDiffusers[0]);
-    delayed.right = filter(delayed.right, delayLowState.right, delayHighState.right, delayDiffusers[1]);
+    delayed.left = filter(delayed.left, delayLowState.left, delayHighState.left, 0);
+    delayed.right = filter(delayed.right, delayLowState.right, delayHighState.right, 1);
     const auto feedback = std::clamp(finiteOrZero(fx.delayFeedback), 0.0f, 0.95f);
     const auto spread = clampUnit(finiteOrZero(fx.delaySpread));
     const auto cross = fx.delayPingPong ? spread : 0.0f;
-    delayLeft.write(input.left + (delayed.left * (1.0f - cross) + delayed.right * cross) * feedback);
-    delayRight.write(input.right + (delayed.right * (1.0f - cross) + delayed.left * cross) * feedback);
+    // A centred source needs a single first echo before the cross-feedback.
+    // Feed the mid signal once at full spread. Keep the dry path stereo.
+    const auto first = (input.left + input.right) * 0.5f;
+    const auto sendLeft = diffuseDelay ? input.left + cross * (first - input.left) : input.left;
+    const auto sendRight = diffuseDelay ? input.right * (1.0f - cross) : input.right;
+    delayLeft.write(sendLeft + (delayed.left * (1.0f - cross) + delayed.right * cross) * feedback);
+    delayRight.write(sendRight + (delayed.right * (1.0f - cross) + delayed.left * cross) * feedback);
     delayed = applyWidth(delayed, fx.delayWidth);
     return { mix(input.left, delayed.left, mixStates[3]), mix(input.right, delayed.right, mixStates[3]) };
 }
 
 FxStereoFrame FxChain::processReverb(FxStereoFrame input, const FxParameters& parameters) noexcept
 {
+    if (matrixRoom != parameters.matrixRoom)
+    {
+        resetReverb();
+        matrixRoom = parameters.matrixRoom;
+        tapSize = -1.0f;
+    }
     if (combHistoryLimit == 0)
         return input;
     const auto size = clampUnit(finiteOrZero(parameters.reverbDecay));
@@ -996,10 +1078,30 @@ FxStereoFrame FxChain::processReverb(FxStereoFrame input, const FxParameters& pa
     }
     const auto excitation = preSamples < 1.0f ? input
         : FxStereoFrame { reverbPreDelayLeft.read(preDelayTap), reverbPreDelayRight.read(preDelayTap) };
+    // Three staggered early reflections per side, after pre-delay but
+    // before the dense field. Cross-feed one reflection from the far wall.
+    if (matrixRoom && (!exactlyEqual(tapSize, smoothedReverbSize) || preDelayChanged))
+    {
+        constexpr std::array<float, 6> walls { 0.0061f, 0.0119f, 0.0187f, 0.0077f, 0.0137f, 0.0211f };
+        const auto scale = (0.4f + 1.6f * smoothedReverbSize) * static_cast<float>(sampleRate);
+        // Both pre-delay channels have the same buffer length.
+        for (std::size_t i = 0; i < walls.size(); ++i)
+            earlyTaps[i] = reverbPreDelayLeft.locate(preSamples + walls[i] * scale);
+    }
+    const auto early = matrixRoom ? FxStereoFrame {
+        0.084f * reverbPreDelayLeft.read(earlyTaps[0]) - 0.057f * reverbPreDelayRight.read(earlyTaps[1])
+            + 0.042f * reverbPreDelayLeft.read(earlyTaps[2]),
+        0.084f * reverbPreDelayRight.read(earlyTaps[3]) - 0.057f * reverbPreDelayLeft.read(earlyTaps[4])
+            + 0.042f * reverbPreDelayRight.read(earlyTaps[5])
+    } : FxStereoFrame {};
     reverbPreDelayLeft.write(input.left);
     reverbPreDelayRight.write(input.right);
-    const auto damping = clampUnit(finiteOrZero(parameters.reverbDamp)) * 0.95f;
-    const auto feedback = 0.52f + smoothedReverbSize * 0.34f;
+    const auto damp = clampUnit(finiteOrZero(parameters.reverbDamp)) * 256.0f;
+    const auto index = std::min(static_cast<std::size_t>(damp), dampingTable.size() - 2);
+    const auto damping = !matrixRoom ? clampUnit(finiteOrZero(parameters.reverbDamp)) * 0.95f
+        : dampingTable[index] + (damp - static_cast<float>(index))
+        * (dampingTable[index + 1] - dampingTable[index]);
+    const auto feedback = matrixRoom ? roomFeedback(smoothedReverbSize) : 0.52f + smoothedReverbSize * 0.34f;
     constexpr std::array<float, 8> times {
         0.0297f, 0.0371f, 0.0411f, 0.0437f, 0.0311f, 0.0399f, 0.0449f, 0.0477f
     };
@@ -1014,6 +1116,7 @@ FxStereoFrame FxChain::processReverb(FxStereoFrame input, const FxParameters& pa
     }
     const auto mono = 0.5f * (excitation.left + excitation.right);
     FxStereoFrame wet;
+    float sum = 0.0f;
     for (std::size_t i = 0; i < reverbCombs.size(); ++i)
     {
         const auto previous = reverbCombs[i].read(roomTaps[i], combFrame, validCombFrames);
@@ -1021,14 +1124,34 @@ FxStereoFrame FxChain::processReverb(FxStereoFrame input, const FxParameters& pa
         state = finiteOrZero(previous * (1.0f - damping) + state * damping);
         if (std::abs(state) < 1.0e-20f)
             state = 0.0f;
-        reverbCombs[i].write(combFrame, mono + (i < 4 ? excitation.left : excitation.right) * 0.35f + state * feedback);
+        if (matrixRoom)
+            sum += state;
+        else
+            reverbCombs[i].write(combFrame, mono + (i < 4 ? excitation.left : excitation.right) * 0.35f + state * feedback);
         if (i < 4)
             wet.left += previous;
         else
             wet.right += previous;
     }
-    wet.left *= 0.125f;
-    wet.right *= 0.125f;
+    if (matrixRoom)
+    {
+        // Orthogonal eight-line Householder reflection. Mix delayed returns
+        // before feeding them back to break up periodic single-line echoes.
+        const auto reflection = 0.25f * sum;
+        for (std::size_t i = 0; i < reverbCombs.size(); ++i)
+        {
+            const auto drive = mono + (i < 4 ? excitation.left : excitation.right) * 0.35f;
+            const auto mixed = reverbDampingStates[(i + 1) % reverbCombs.size()] - reflection;
+            reverbCombs[i].write(combFrame, drive + mixed * feedback);
+        }
+        wet.left = wet.left * 0.17f + early.left;
+        wet.right = wet.right * 0.17f + early.right;
+    }
+    else
+    {
+        wet.left *= 0.125f;
+        wet.right *= 0.125f;
+    }
     // Unsigned wrap is exact for every power-of-two line. Invalidate
     // history in constant time on reset, without touching the buffers.
     ++combFrame;

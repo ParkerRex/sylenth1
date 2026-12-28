@@ -336,6 +336,9 @@ private:
         std::atomic<float>* progressiveDistortion = nullptr;
         std::atomic<float>* fourierWaves = nullptr;
         std::atomic<float>* spreadUnison = nullptr;
+        std::atomic<float>* staticChorus = nullptr;
+        std::atomic<float>* diffuseDelay = nullptr;
+        std::atomic<float>* matrixRoom = nullptr;
         std::atomic<float>* warmDrive = nullptr;
         std::atomic<float>* portamentoMode = nullptr;
         std::atomic<float>* sync = nullptr;

@@ -2136,6 +2136,93 @@ bool testNativeSpectralEdges()
     return true;
 }
 
+bool testStaticChorus()
+{
+    auto p = native_arp_effects_validation::fxParameters();
+    p.fx.chorusEnabled = p.fx.staticChorus = true;
+    p.fx.chorusMix = 1.0f;
+    p.fx.chorusDepthMs = 24.0f;
+    auto fixed = p;
+    fixed.fx.staticChorus = false;
+    fixed.fx.chorusDepthMs = 0.0f;
+    synth::FxChain a, b;
+    a.prepare(48000.0, 64);
+    b.prepare(48000.0, 64);
+    for (int i = 0; i < 4096; ++i)
+    {
+        const synth::FxStereoFrame x { i == 0 ? 0.5f : 0.0f, 0.0f };
+        const auto y = a.process(x, p);
+        const auto z = b.process(x, fixed);
+        if (!synth::exactlyEqual(y.left, z.left) || !synth::exactlyEqual(y.right, z.right))
+            return false;
+    }
+    return true;
+}
+
+bool testEchoAndRoomOnsets()
+{
+    auto p = native_arp_effects_validation::fxParameters();
+    p.fx.diffuseDelay = p.fx.matrixRoom = true;
+    p.fx.delayEnabled = true;
+    p.fx.delaySync = p.fx.delayPingPong = false;
+    p.fx.delayTimeLeftMs = p.fx.delayTimeRightMs = 10.0f;
+    p.fx.delayMix = 1.0f;
+    p.fx.delayFeedback = 0.0f;
+    p.fx.delaySmear = 0.001f;
+    synth::FxChain fx;
+    fx.prepare(48000.0, 64);
+    for (int i = 0; i <= 480; ++i)
+    {
+        const auto y = fx.process({ i == 0 ? 0.5f : 0.0f, 0.0f }, p);
+        if (std::abs(y.left - (i == 480 ? 0.5f : 0.0f)) > 0.001f)
+            return false;
+    }
+    fx.reset();
+    p.fx.delayEnabled = false;
+    p.fx.reverbEnabled = true;
+    p.fx.reverbPreDelayMs = 100.0f;
+    p.fx.reverbDecay = 0.4f;
+    p.fx.reverbMix = 1.0f;
+    float peak = 0.0f;
+    for (int i = 0; i < 5760; ++i)
+    {
+        const auto y = fx.process({ i == 0 ? 0.5f : 0.0f, 0.0f }, p);
+        if (i < 4800 && (!synth::exactlyEqual(y.left, 0.0f) || !synth::exactlyEqual(y.right, 0.0f)))
+            return false;
+        peak = std::max(peak, std::abs(y.left));
+    }
+    return peak > 0.0001f;
+}
+
+bool testPingPongRouting()
+{
+    synth::SynthParameters p;
+    p.fx.diffuseDelay = true;
+    p.fx.enabled = p.fx.delayEnabled = p.fx.delayPingPong = p.sync = true;
+    p.tempoBpm = 120.0f;
+    p.fx.delaySyncDivision = synth::DelaySyncDivision::DottedHalf;
+    p.fx.delayMix = p.fx.delaySpread = p.fx.delayWidth = 1.0f;
+    p.fx.delayFeedback = 0.5f;
+    for (const auto equalTimes : { false, true })
+    {
+        p.fx.delayRightSyncDivision = equalTimes ? p.fx.delaySyncDivision : synth::DelaySyncDivision::Half;
+        synth::FxChain fx;
+        fx.prepare(8000.0, 64);
+        const int rightArrival = equalTimes ? 24000 : 20000;
+        for (int i = 0; i <= rightArrival + 12000; ++i)
+        {
+            const auto v = i == 0 ? 0.25f : 0.0f;
+            const auto out = fx.process({ v, v }, p);
+            const auto left = i == 12000 ? 0.25f : (i == rightArrival + 12000 ? 0.0625f : 0.0f);
+            const auto right = i == rightArrival ? 0.125f : 0.0f;
+            if (std::abs(out.left - left) > 0.0001f || std::abs(out.right - right) > 0.0001f)
+                return false;
+        }
+    }
+    return true;
+}
+
+
 bool testFxDelaySyncAndTail()
 {
     synth::FxChain fx;
@@ -2812,6 +2899,18 @@ int main()
     if (!testNativeSpectralEdges())
     {
         std::cerr << "NativeSpectralEdges regression.\n";
+        return 1;
+    }
+
+    if (!testStaticChorus() || !testEchoAndRoomOnsets())
+    {
+        std::cerr << "EchoAndRoomOnsets regression.\n";
+        return 1;
+    }
+
+    if (!testPingPongRouting())
+    {
+        std::cerr << "PingPongRouting regression.\n";
         return 1;
     }
 

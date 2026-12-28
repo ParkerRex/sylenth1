@@ -134,6 +134,7 @@ private:
     DelayBuffer delayRight;
     DelayBuffer chorusLeft;
     DelayBuffer chorusRight;
+    std::array<DelayTap, 6> earlyTaps {};
     std::array<DelayTap, 8> roomTaps {};
     float tapSize = -1.0f;
     float tapPreDelay = -1.0f;
@@ -163,7 +164,12 @@ private:
     DelayBuffer reverbPreDelayLeft;
     DelayBuffer reverbPreDelayRight;
     std::array<ReverbDiffuser, 8> reverbDiffusers;
-    std::array<DelayBuffer, 2> delayDiffusers;
+    std::array<DelayBuffer, 6> delayDiffusers;
+    std::array<DelayBuffer, 2> classicDiffusers;
+    bool diffuseDelay = false;
+    bool matrixRoom = false;
+    bool smearWasActive = false;
+    std::array<float, 257> dampingTable {};
     std::array<Biquad, 4> eqShelves;
     std::array<float, 4> eqSettings { -1.0f, -1.0f, -100.0f, -100.0f };
     FxStereoFrame delayLowState;
