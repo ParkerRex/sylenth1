@@ -95,6 +95,7 @@ private:
     void resetPhaser() noexcept;
     void resetReverb() noexcept;
     void resetChorus() noexcept;
+    void resetDistortion() noexcept;
     void updateCompressorCoefficients(const FxParameters& parameters) noexcept;
     FxStereoFrame processPhaser(FxStereoFrame input, const FxParameters& parameters) noexcept;
     FxStereoFrame processChorus(FxStereoFrame input, const FxParameters& parameters) noexcept;
@@ -153,6 +154,9 @@ private:
     FxStereoFrame phaserFeedback;
     FxStereoFrame previousDistortionInput;
     FxStereoFrame decimated;
+    double decimationPhase = 1.0;
+    bool distortionWasActive = false;
+    bool progressive = false;
     int decimationCounter = 0;
     DelayBuffer chorusSecondLeft;
     DelayBuffer chorusSecondRight;

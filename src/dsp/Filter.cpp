@@ -91,6 +91,7 @@ void Filter::reset() noexcept
     cachedCutoffSemitones = -1.0f;
     cachedEffectiveSampleRate = 0.0f;
     cachedCoefficient = 0.0f;
+    feedbackScale = 1.0f;
     cachedDriveAmount = -1.0f;
     cachedResonance = -1.0f;
     cachedDriveGain = 1.0f;
@@ -100,6 +101,14 @@ void Filter::reset() noexcept
 float Filter::process(float input, float midiNote, const SynthParameters& parameters,
                       float cutoffModSemitones) noexcept
 {
+    preparedNativeTopology = false;
+    if (trackingFilter)
+    {
+        trackingFilter = false;
+        feedbackScale = 1.0f;
+        cachedDriveAmount = -1.0f;
+        cachedEffectiveSampleRate = 0.0f;
+    }
     const auto& filter = parameters.filter;
     if (!filter.enabled)
         return input;
@@ -171,6 +180,12 @@ void Filter::prepareBlock(const FilterParameters& filter) noexcept
     preparedEnabled = filter.enabled;
     preparedWarmDrive = filter.warmDrive;
     preparedNativeTopology = filter.nativeTopology;
+    if (trackingFilter != filter.trackingFilter)
+    {
+        trackingFilter = filter.trackingFilter;
+        cachedDriveAmount = -1.0f;
+        cachedEffectiveSampleRate = 0.0f;
+    }
     if (!preparedEnabled)
         return;
 
@@ -187,7 +202,20 @@ void Filter::prepareBlock(const FilterParameters& filter) noexcept
         || cachedSelfOscillation != filter.selfOscillation)
     {
         cachedDriveGain = 1.0f + driveAmount * 9.0f;
-        cachedFeedback = resonance * ((filter.selfOscillation ? 4.35f : 3.85f) / (1.0f + driveAmount * 1.35f));
+        // The native drive controls the input level without multiplying loop gain.
+        const auto compensation = trackingFilter ? cachedDriveGain : 1.0f + driveAmount * 1.35f;
+        // Ease the upper half of the travel. Keep the low end and full
+        // feedback intact, with oscillation near the top of the control.
+        auto amount = resonance;
+        if (trackingFilter && filter.selfOscillation && resonance > 0.5f)
+        {
+            const auto upper = 2.0f * resonance - 1.0f;
+            // Smooth the transition into ringing. Put more travel around
+            // the 4.0 loop-gain threshold without raising maximum feedback.
+            const auto ease = upper * upper * (1.0f - upper);
+            amount -= (0.55f - 0.18f * upper * upper) * ease;
+        }
+        cachedFeedback = amount * ((filter.selfOscillation ? 4.35f : 3.85f) / compensation);
         cachedDriveAmount = driveAmount;
         cachedResonance = resonance;
         cachedSelfOscillation = filter.selfOscillation;
@@ -228,6 +256,7 @@ void Filter::processStereo(Filter& right, float& leftInput, float& rightInput, f
     updateCutoff(note, settings, modulation);
     // Share coefficients, never the feedback history or delay samples.
     right.cachedCoefficient = cachedCoefficient;
+    right.feedbackScale = feedbackScale;
     right.cachedCutoffSemitones = cachedCutoffSemitones;
     right.cachedEffectiveSampleRate = cachedEffectiveSampleRate;
     leftInput = processChannel(leftInput);
@@ -247,7 +276,19 @@ void Filter::updateCutoff(float midiNote, const FilterParameters& parameters, fl
                                         0.45f * preparedEffectiveSampleRate);
         const auto safeSampleRate = preparedEffectiveSampleRate > 1000.0f ? preparedEffectiveSampleRate : 1000.0f;
         const auto normalizedCutoff = twoPi * cutoffHz / safeSampleRate;
-        cachedCoefficient = clampFast(normalizedCutoff / (1.0f + normalizedCutoff), 0.00001f, 0.99f);
+        if (trackingFilter)
+        {
+            // Four identical poles and one feedback sample reach -pi at w
+            // when g/(1-g) = 2 sin(w/2). Critical gain is 4 (1 + sin(w/2))^2.
+            const auto halfSine = std::sin(0.5f * normalizedCutoff);
+            cachedCoefficient = 2.0f * halfSine / (1.0f + 2.0f * halfSine);
+            feedbackScale = (1.0f + halfSine) * (1.0f + halfSine);
+        }
+        else
+        {
+            cachedCoefficient = clampFast(normalizedCutoff / (1.0f + normalizedCutoff), 0.00001f, 0.99f);
+            feedbackScale = 1.0f;
+        }
         cachedCutoffSemitones = cutoffSemitones;
         cachedEffectiveSampleRate = preparedEffectiveSampleRate;
     }
@@ -255,12 +296,13 @@ void Filter::updateCutoff(float midiNote, const FilterParameters& parameters, fl
 
 float Filter::processChannel(float input) noexcept
 {
+    const auto feedback = cachedFeedback * feedbackScale;
     if (preparedOversampling <= 1)
     {
         previousInput = input;
         const auto value = preparedUseL4
-            ? processCoreL4(input, cachedCoefficient, cachedFeedback, cachedDriveGain)
-            : processCore(input, cachedCoefficient, cachedFeedback, cachedDriveGain, preparedMode);
+            ? processCoreL4(input, cachedCoefficient, feedback, cachedDriveGain)
+            : processCore(input, cachedCoefficient, feedback, cachedDriveGain, preparedMode);
         return std::isfinite(value) ? value : 0.0f;
     }
 
@@ -270,8 +312,8 @@ float Filter::processChannel(float input) noexcept
         const auto t = static_cast<float>(i + 1) / static_cast<float>(preparedOversampling);
         const auto subInput = previousInput + (input - previousInput) * t;
         value += preparedUseL4
-            ? processCoreL4(subInput, cachedCoefficient, cachedFeedback, cachedDriveGain)
-            : processCore(subInput, cachedCoefficient, cachedFeedback, cachedDriveGain, preparedMode);
+            ? processCoreL4(subInput, cachedCoefficient, feedback, cachedDriveGain)
+            : processCore(subInput, cachedCoefficient, feedback, cachedDriveGain, preparedMode);
     }
     previousInput = input;
     value /= static_cast<float>(preparedOversampling);
@@ -298,17 +340,25 @@ float Filter::cutoffSemitonesToHz(float semitones) noexcept
 
 SYNTHIA_ALWAYS_INLINE float Filter::saturateStage(float value) const noexcept
 {
-    if (!preparedWarmDrive) return softClip(value);
-    value = clampFast(value, -3.0f, 3.0f);
+    if (!preparedWarmDrive)
+    {
+        if (!trackingFilter)
+            return softClip(value);
+
+        // A shallow, smooth curve leaves the low-level oscillation in tune.
+        return value / (1.0f + .14f * value * value);
+    }
+    // Let each pole saturate earlier with drive, retaining unit slope at zero
+    // so the pitch of a ringing filter stays independent of the drive setting.
+    const auto scale = trackingFilter ? 1.0f + 0.55f * cachedDriveAmount : 1.0f;
+    value = clampFast(value * scale, -3.0f, 3.0f);
     const auto squared = value * value;
-    return value * (27.0f + squared) / (27.0f + 9.0f * squared);
+    return value * (27.0f + squared) / ((27.0f + 9.0f * squared) * scale);
 }
 
-void Filter::processStages(float input, float coefficient, float feedback, float driveGain) noexcept
+void Filter::processStages(float drivenInput, float coefficient, bool flushState) noexcept
 {
-    const auto flushState = isTiny(input);
-
-    auto previous = doubleSoftClip((input - feedback * clippedStage[3]) * driveGain);
+    auto previous = drivenInput;
     stage[0] += coefficient * (previous - clippedStage[0]);
     if (flushState)
         stage[0] = flushTiny(stage[0]);
@@ -333,16 +383,39 @@ void Filter::processStages(float input, float coefficient, float feedback, float
     clippedStage[3] = saturateStage(stage[3]);
 }
 
+SYNTHIA_ALWAYS_INLINE float Filter::driveInput(float input, float feedback, float driveGain) const noexcept
+{
+    // Shape the external signal inside the oversampling loop. Applying this
+    // gain to the feedback signal would also detune a ringing filter.
+    if (trackingFilter && preparedWarmDrive && cachedDriveAmount > 0.0f)
+    {
+        // Ease the pre-shaping as resonance rises. Keep the four stage
+        // nonlinearities active instead of starving the resonant loop.
+        const auto scale = (5.5f - 2.0f * cachedResonance) * cachedDriveAmount;
+        const auto scaled = input * scale;
+        if (std::abs(scaled) >= 3.0f)
+            input = std::copysign(1.0f / scale, input);
+        else
+        {
+            const auto squared = scaled * scaled;
+            input *= (27.0f + squared) / (27.0f + 9.0f * squared);
+        }
+    }
+    return doubleSoftClip((input - feedback * clippedStage[3]) * driveGain);
+}
+
 SYNTHIA_ALWAYS_INLINE float Filter::processCoreL4(float input, float coefficient, float feedback, float driveGain) noexcept
 {
-    processStages(input, coefficient, feedback, driveGain);
+    const auto drivenInput = driveInput(input, feedback, driveGain);
+    processStages(drivenInput, coefficient, isTiny(input));
     return stage[3];
 }
 
 SYNTHIA_ALWAYS_INLINE float Filter::processCore(float input, float coefficient, float feedback, float driveGain,
                                                 FilterMode mode) noexcept
 {
-    processStages(input, coefficient, feedback, driveGain);
+    const auto drivenInput = driveInput(input, feedback, driveGain);
+    processStages(drivenInput, coefficient, isTiny(input));
 
     switch (mode)
     {
@@ -356,8 +429,13 @@ SYNTHIA_ALWAYS_INLINE float Filter::processCore(float input, float coefficient, 
             return preparedNativeTopology ? (stage[1] - 2.0f * stage[2] + stage[3]) * 4.0f
                                           : (stage[2] - stage[3]) * 3.0f;
         case FilterMode::H2:
+            if (trackingFilter)
+                return drivenInput - 2.0f * clippedStage[0] + clippedStage[1];
             return preparedNativeTopology ? input - 2.0f * stage[0] + stage[1] : input - stage[1];
         case FilterMode::H4:
+            if (trackingFilter)
+                return drivenInput - 4.0f * clippedStage[0] + 6.0f * clippedStage[1]
+                       - 4.0f * clippedStage[2] + clippedStage[3];
             return preparedNativeTopology ? input - 4.0f * stage[0] + 6.0f * stage[1] - 4.0f * stage[2] + stage[3]
                                           : input - stage[3];
         case FilterMode::Peak2:

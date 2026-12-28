@@ -23,7 +23,7 @@ public:
     float processPrepared(float input, float midiNote, const FilterParameters& parameters,
                           float cutoffModSemitones) noexcept;
 
-    // Called only for a pair prepared and reset together by Voice.
+    // For channels prepared, reset and modulated as a stereo pair by Voice.
     void processStereo(Filter& right, float& leftInput, float& rightInput, float note,
                        const FilterParameters& settings, float modulation) noexcept;
     static float cutoffSemitonesToHz(float semitones) noexcept;
@@ -31,7 +31,8 @@ public:
 private:
     void updateCutoff(float midiNote, const FilterParameters& parameters, float cutoffModSemitones) noexcept;
     float processChannel(float input) noexcept;
-    void processStages(float input, float coefficient, float feedback, float driveGain) noexcept;
+    float driveInput(float input, float feedback, float driveGain) const noexcept;
+    void processStages(float drivenInput, float coefficient, bool flushState) noexcept;
     float processCoreL4(float input, float coefficient, float feedback, float driveGain) noexcept;
     float processCore(float input, float coefficient, float feedback, float driveGain,
                       FilterMode mode) noexcept;
@@ -43,6 +44,7 @@ private:
     float cachedCutoffSemitones = -1.0f;
     float cachedEffectiveSampleRate = 0.0f;
     float cachedCoefficient = 0.0f;
+    float feedbackScale = 1.0f;
     float cachedDriveAmount = -1.0f;
     float cachedResonance = -1.0f;
     float cachedDriveGain = 1.0f;
@@ -50,6 +52,7 @@ private:
     bool preparedEnabled = false;
     bool preparedWarmDrive = false;
     bool preparedNativeTopology = false;
+    bool trackingFilter = false;
     bool cachedSelfOscillation = false;
     float saturateStage(float value) const noexcept;
     bool preparedUseL4 = false;
