@@ -119,7 +119,11 @@ const Json& operations()
                                { "inputSchema", shape(fields, required) } });
         };
         add("capabilities", "Discover Synthia control v1 operations and session limits.");
-        add("describe_parameters", "List registry IDs, physical domains and current values.");
+        std::set<std::string> groups;
+        for (const auto& spec : getParameterSpecs())
+            groups.insert(spec.group);
+        add("describe_parameters", "List registry IDs, physical domains and current values, optionally by exact group.",
+            { { "group", { { "type", "string" }, { "enum", groups } } } });
         add("init", "Restore registry defaults.");
         add("randomize", "Prepare a randomized patch from an explicit seed.", { { "seed", integer(0, 2147483647) } }, { "seed" });
         add("read", "Read one parameter by ID.", { { "id", text } }, { "id" });
@@ -187,16 +191,23 @@ Json read(const State& state, const ParameterSpec& spec)
     return physical(spec, state.getRawParameterValue(spec.id)->load());
 }
 
-Json describe(const State& state)
+Json describe(const State& state, const Json& args)
 {
+    const auto group = args.find("group");
     Json entries = Json::array();
     for (const auto& spec : getParameterSpecs())
+    {
+        if (group != args.end() && spec.group != group->get_ref<const std::string&>())
+            continue;
         entries.push_back({ { "id", spec.id }, { "name", spec.name }, { "group", spec.group },
                             { "type", toString(spec.kind) }, { "unit", spec.unit },
                             { "minimum", spec.minimum }, { "maximum", spec.maximum }, { "interval", spec.interval },
                             { "choices", spec.choices }, { "default", physical(spec, spec.defaultValue) },
                             { "automatable", spec.automatable }, { "preset", spec.presetSerialized },
                             { "value", read(state, spec) } });
+    }
+    if (group != args.end() && entries.empty())
+        return failure("unknown_group", "unknown parameter group", "group");
     return success(entries);
 }
 
@@ -390,7 +401,7 @@ Json execute(State& state, const Files& files, const std::string& name, const Js
                          { "preset_schema", 2 }, { "max_bytes", maxBytes }, { "max_frames", maxFrames },
                          { "files", files.enabled() }, { "overwrite", files.allowOverwrite }, { "tools", tools } });
     if (name == "describe_parameters")
-        return describe(state);
+        return describe(state, args);
     if (name == "read")
     {
         const auto id = args.at("id").get<std::string>();

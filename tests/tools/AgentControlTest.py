@@ -149,6 +149,29 @@ class ControlTest(unittest.TestCase):
         bad = [batch(1e100), batch(-1e100), command("apply_batch", values={"fx.phaser_feedback": 0.951})]
         self.assertFalse(any(r["ok"] for r in self.call(*bad, code=2)))
 
+    def test_parameter_groups_without_files(self):
+        for protocol in TRANSPORTS:
+            with self.subTest(protocol=protocol), self.session(protocol) as call:
+                tools = call("capabilities")["result"]["tools"]
+                schema = next(t["inputSchema"] for t in tools if t["name"] == "describe_parameters")
+                groups = schema["properties"]["group"]["enum"]
+                self.assertNotIn("group", schema["required"])
+                self.assertIn("engine", groups)
+                for enabled in (False, True):
+                    if enabled:
+                        self.assertTrue(call("apply_batch", values={MODE: True, LEVEL: -9})["ok"])
+                    modes = call("describe_parameters", group="engine")["result"]
+                    full = call("describe_parameters")["result"]
+                    self.assertCountEqual(groups, {p["group"] for p in full})
+                    self.assertEqual(modes, [p for p in full if p["group"] == "engine"])
+                    self.assertEqual(len(modes), 9)
+                    self.assertTrue(all(p["type"] == "bool" for p in modes))
+                    self.assertIs(next(p["value"] for p in modes if p["id"] == MODE), enabled)
+                for group in ("ENGINE", "", "eng"):
+                    error = call("describe_parameters", group=group)["error"]
+                    self.assertEqual((error["code"], error["field"]), ("unknown_group", "group"))
+                self.assertEqual(call("describe_parameters")["result"], full)
+
     def test_restore_capture_without_files(self):
         for protocol in TRANSPORTS:
             with self.subTest(protocol=protocol), self.session(protocol) as call:

@@ -52,7 +52,7 @@ Include `"version":1` in every call. For the CLI, put the operation name in `op`
 | Operation | Arguments besides version | Result |
 | --- | --- | --- |
 | `capabilities` | None | Product and preset versions, limits, file permissions and tool input schemas |
-| `describe_parameters` | None | Registry IDs, names, groups, types, physical bounds, interval, units, choices, defaults, automation and preset flags, current values |
+| `describe_parameters` | Optional `group` | Registry IDs, names, groups, types, physical bounds, interval, units, choices, defaults, automation and preset flags, current values |
 | `read` | `id` | Current value keyed by ID |
 | `apply_batch` | Nonempty `values` map keyed by ID | Applied values after JUCE interval snapping and float conversion. The whole map must pass before any edit takes effect. Use JSON booleans, exact choice strings and physical numbers. Bounds are checked at the registry’s float precision, as in preset loading. |
 | `init` | None | Restore registry defaults |
@@ -78,6 +78,16 @@ Successful replies have `version`, `ok:true` and `result`. For example, a failed
 ```
 
 CLI exit codes are 0 for success, 2 for usage, input, state or audio errors, 3 for file errors and 130 for an interrupted session. Ordinary request errors accumulate the highest status until EOF. A line over 1 MiB ends the session with status 2. JSON nesting is limited to 24 levels.
+
+## Find parameters by group
+
+Find `describe_parameters` in the CLI `capabilities` result or MCP `tools/list`. Its `inputSchema.properties.group.enum` lists the registry groups without downloading every parameter. For the nine engine switches, send this CLI request.
+
+```json
+{"version":1,"op":"describe_parameters","group":"engine"}
+```
+
+For MCP use `describe_parameters` with arguments `{"version":1,"group":"engine"}`. Both clients get the matching entries in registry order, with their current values. Use the returned IDs verbatim for edits. Omit `group` for the full array. An unknown or differently capitalized group returns `unknown_group` with field `group`.
 
 ## Undo a patch edit without files
 
