@@ -1885,6 +1885,185 @@ bool testFxBypassIsDryEquivalent()
     return true;
 }
 
+bool testNativeDriveAndDistortion()
+{
+    synth::FilterParameters settings;
+    settings.trackingFilter = true;
+    settings.enabled = settings.nativeTopology = settings.selfOscillation = true;
+    settings.mode = synth::FilterMode::L4;
+    settings.cutoffSemitones = 93.0f;
+    settings.resonance = 0.98f;
+    settings.keytrack = 0.0f;
+    settings.oversampling = 2;
+    settings.drive = 1.0f;
+    synth::FxChain fx;
+    synth::SynthParameters state;
+    state.fx.progressiveDistortion = true;
+    state.fx.enabled = state.fx.saturationEnabled = true;
+    state.fx.saturationMix = 1.0f;
+    for (const auto rate : { 44100, 48000, 96000 })
+    {
+        const auto energy = [&](bool warm) {
+            synth::Filter filter;
+            settings.warmDrive = warm;
+            filter.prepare(rate);
+            filter.prepareBlock(settings);
+            double sum = 0.0;
+            for (int i = 0; i < rate / 5; ++i)
+            {
+                const auto input = static_cast<float>(0.45 * std::sin(6.28318530718 * 220 * i / rate));
+                const auto y = filter.processPrepared(input, 57.0f, settings, 0.0f);
+                if (i >= rate / 10)
+                    sum += y * y;
+            }
+            return sum;
+        };
+        const auto ratio = energy(true) / energy(false);
+        if (!std::isfinite(ratio) || ratio < 0.75 || ratio > 1.33)
+            return false;
+
+        fx.prepare(rate, 64);
+        for (const auto mode : { synth::DistortionMode::Soft, synth::DistortionMode::Clip,
+                                 synth::DistortionMode::Fold, synth::DistortionMode::Decimate,
+                                 synth::DistortionMode::Bitcrush })
+        {
+            state.fx.distortionMode = mode;
+            for (const auto amount : { 0.0f, 0.5f, 1.0f })
+            {
+                fx.reset();
+                state.fx.saturationDrive = amount;
+                double change = 0.0;
+                for (int i = 0; i < 4096; ++i)
+                {
+                    const auto input = static_cast<float>(0.45 * std::sin(6.28318530718 * 220 * i / rate));
+                    const auto y = fx.process({ input, 0.0f }, state);
+                    if (!std::isfinite(y.left) || !std::isfinite(y.right) || std::abs(y.right) > 1.0e-7f)
+                        return false;
+                    change += std::abs(y.left - input);
+                }
+                if (amount <= 0.0f ? change > 1.0e-6 : change < 0.01)
+                    return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool testNativeFilterColourAndDecay()
+{
+    synth::FilterParameters settings;
+    settings.trackingFilter = true;
+    settings.enabled = true;
+    settings.nativeTopology = true;
+    settings.selfOscillation = true;
+    settings.mode = synth::FilterMode::L4;
+    settings.cutoffSemitones = 81.0f;
+    settings.keytrack = 0.0f;
+    settings.resonance = 0.5f;
+    settings.oversampling = 0;
+    settings.drive = 0.5f;
+    const auto thirdHarmonicRatio = [&](bool warm)
+    {
+        settings.warmDrive = warm;
+        synth::Filter filter;
+        filter.prepare(48000.0);
+        filter.prepareBlock(settings);
+        double re1 = 0.0, im1 = 0.0, re3 = 0.0, im3 = 0.0;
+        for (int i = 0; i < 14400; ++i)
+        {
+            const auto phase = 6.283185307179586 * 110.0 * i / 48000.0;
+            const auto input = static_cast<float>(0.2 * std::sin(phase));
+            const auto y = filter.processPrepared(input, 60.0f, settings, 0.0f);
+            if (i < 4800)
+                continue;
+            re1 += y * std::cos(phase);
+            im1 += y * std::sin(phase);
+            re3 += y * std::cos(3.0 * phase);
+            im3 += y * std::sin(3.0 * phase);
+        }
+        return std::hypot(re3, im3) / std::hypot(re1, im1);
+    };
+    const auto cold = thirdHarmonicRatio(false);
+    const auto warm = thirdHarmonicRatio(true);
+    if (!std::isfinite(warm) || !(cold > 0.0 && warm > 1.05 * cold))
+        return false;
+
+    // Almost full resonance must ring after excitation, then decay.
+    settings.drive = 0.0f;
+    settings.resonance = 0.93f;
+    synth::Filter filter;
+    filter.prepare(48000.0);
+    filter.prepareBlock(settings);
+    float ring = 0.0f;
+    for (int i = 0; i < 12000; ++i)
+    {
+        const auto y = filter.processPrepared(i == 0 ? 0.01f : 0.0f, 60.0f, settings, 0.0f);
+        if (!std::isfinite(y) || (i >= 9600 && std::abs(y) > 1.0e-7f))
+            return false;
+        if (i >= 100 && i < 200)
+            ring = std::max(ring, std::abs(y));
+    }
+    return ring > 1.0e-6f;
+}
+
+bool testNativeFilterTrackingAndRejection()
+{
+    synth::FilterParameters settings;
+    settings.trackingFilter = true;
+    settings.enabled = true;
+    settings.nativeTopology = true;
+    settings.selfOscillation = true;
+    settings.mode = synth::FilterMode::L4;
+    settings.cutoffSemitones = 69.0f;
+    settings.keytrack = 1.0f;
+    settings.resonance = 1.0f;
+    settings.oversampling = 0;
+    for (const auto warm : { false, true })
+    {
+        settings.warmDrive = warm;
+        for (const auto drive : { 0.0f, 0.5f })
+        {
+            settings.drive = drive;
+            for (const auto note : { 48.0f, 60.0f, 72.0f, 84.0f, 96.0f })
+            {
+                synth::Filter filter;
+                filter.prepare(48000.0);
+                filter.prepareBlock(settings);
+                std::vector<float> tail(24000);
+                for (int i = 0; i < 24000; ++i)
+                    filter.processPrepared(0.0f, note, settings, 0.0f);
+                for (auto& sample : tail)
+                    sample = filter.processPrepared(0.0f, note, settings, 0.0f);
+                const auto expected = synth::midiNoteToHz(note + 9.0f);
+                if (*std::max_element(tail.begin(), tail.end()) < 0.0001f
+                    || std::abs(centsBetween(estimateFrequency(tail, 48000.0), expected)) > 2.0f)
+                    return false;
+            }
+        }
+    }
+
+    settings.keytrack = 0.0f;
+    settings.cutoffSemitones = 81.0f;
+    settings.resonance = 0.5f;
+    settings.drive = 0.0f;
+    for (const auto mode : { synth::FilterMode::H2, synth::FilterMode::H4 })
+    {
+        settings.mode = mode;
+        synth::Filter filter;
+        filter.prepare(48000.0);
+        filter.prepareBlock(settings);
+        for (int i = 0; i < 12000; ++i)
+        {
+            const auto input = 0.05f * std::sin(6.28318530718f * 110.0f * static_cast<float>(i) / 48000.0f);
+            const auto output = filter.processPrepared(input, 60.0f, settings, 0.0f);
+            if (!std::isfinite(output) || (i >= 4000 && std::abs(output) > 0.001f))
+                return false;
+        }
+    }
+
+    return true;
+}
+
 bool testFxDelaySyncAndTail()
 {
     synth::FxChain fx;
@@ -2531,6 +2710,24 @@ int main()
     if (!testFxBypassIsDryEquivalent())
     {
         std::cerr << "FX bypass equivalence test failed.\n";
+        return 1;
+    }
+
+    if (!testNativeDriveAndDistortion())
+    {
+        std::cerr << "NativeDriveAndDistortion regression.\n";
+        return 1;
+    }
+
+    if (!testNativeFilterColourAndDecay())
+    {
+        std::cerr << "NativeFilterColourAndDecay regression.\n";
+        return 1;
+    }
+
+    if (!testNativeFilterTrackingAndRejection())
+    {
+        std::cerr << "NativeFilterTrackingAndRejection regression.\n";
         return 1;
     }
 

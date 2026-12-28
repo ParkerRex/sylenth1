@@ -966,6 +966,8 @@ void applyPresetValue(synth::SynthParameters& parameters, const std::string& id,
     else if (id == "filter_control.resonance") parameters.filterControl.resonance = numeric;
     else if (id == "filter_control.keytrack") parameters.filterControl.keytrack = numeric;
     else if (id == "filter_control.drive") parameters.filterControl.drive = numeric;
+    else if (id == "engine.tracking_filter") parameters.filterControl.trackingFilter = numeric >= 0.5f;
+    else if (id == "engine.progressive_distortion") parameters.fx.progressiveDistortion = numeric >= 0.5f;
     else if (id == "filter_control.warm_drive") parameters.filterControl.warmDrive = numeric >= 0.5f;
     else if (id == "voice.mode") parameters.voiceMode = static_cast<synth::VoiceMode>(choice);
     else if (id == "voice.polyphony") parameters.polyphony = static_cast<int>(std::round(numeric));

@@ -326,6 +326,7 @@ void Voice::syncModulatorConfig(const SynthParameters& parameters) noexcept
         settings.warmDrive = parameters.filterControl.warmDrive;
         settings.selfOscillation = true;
         settings.nativeTopology = true;
+        settings.trackingFilter = parameters.filterControl.trackingFilter;
         settings.cutoffSemitones += parameters.filterControl.cutoffSemitones;
         settings.keytrack = clampFast(settings.keytrack + parameters.filterControl.keytrack, -1.0f, 2.0f);
         settings.resonance = clampUnitFast(settings.resonance + parameters.filterControl.resonance);

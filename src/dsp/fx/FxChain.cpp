@@ -37,15 +37,21 @@ float saturate(float sample, float drive) noexcept
     return softSaturate(sample * gain) / normalizer;
 }
 
-float clipDistort(float sample, float drive) noexcept
+float saturate(float value) noexcept
 {
-    const auto gain = 1.0f + clampUnit(drive) * 10.0f;
+    // Bounded, odd soft knee with a horizontal tangent at each limit.
+    const auto x = std::clamp(value, -3.0f, 3.0f);
+    return x * (27.0f + x * x) / (27.0f + 9.0f * x * x);
+}
+
+float clipDistort(float sample, float gain) noexcept
+{
     return std::clamp(sample * gain, -1.0f, 1.0f);
 }
 
-float foldDistort(float sample, float drive) noexcept
+float foldDistort(float sample, float gain) noexcept
 {
-    auto folded = std::clamp(sample, -1024.0f, 1024.0f) * (1.0f + clampUnit(drive) * 14.0f) + 1.0f;
+    auto folded = std::clamp(sample, -1024.0f, 1024.0f) * gain + 1.0f;
     folded -= static_cast<float>(static_cast<int>(folded * 0.25f)) * 4.0f;
     if (folded < 0.0f)
         folded += 4.0f;
@@ -363,15 +369,14 @@ void FxChain::reset() noexcept
     for (auto& shelf : eqShelves)
         shelf.reset();
     eqSettings = { -1.0f, -1.0f, -100.0f, -100.0f };
-    previousDistortionInput = previousPhaserInput = previousChorusInput = decimated = {};
-    decimationCounter = 0;
+    previousPhaserInput = previousChorusInput = {};
     phaserStages = {};
     phaserFeedback = {};
     delayLowState = delayHighState = {};
     cachedDelayLowCut = cachedDelayHighCut = cachedAttackMs = cachedReleaseMs = -1.0f;
     smoothedDelayLeft = smoothedDelayRight = 0.0f;
     controlsInitialized = globalWasActive = delayWasActive = dualChorusActive = chorusWasActive = false;
-    distortionReconstruction.reset();
+    resetDistortion();
     phaserReconstruction.reset();
     chorusReconstruction.reset();
 }
@@ -452,22 +457,51 @@ FxStereoFrame FxChain::processPrepared(FxStereoFrame input, const SynthParameter
 
 FxStereoFrame FxChain::processSaturation(FxStereoFrame input, const SynthParameters& parameters) noexcept
 {
-    if (mixStates[0] <= 0.0f)
-        return input;
+    if (progressive != parameters.fx.progressiveDistortion)
+    {
+        progressive = parameters.fx.progressiveDistortion;
+        resetDistortion();
+    }
     const auto drive = mixStates[6];
+    if (mixStates[0] <= 0.0f || (progressive && drive <= 0.0f))
+    {
+        if (progressive)
+        {
+            if (distortionWasActive)
+                resetDistortion();
+            previousDistortionInput = input;
+        }
+        return input;
+    }
+
+    distortionWasActive = true;
+    const auto softGain = drive * (3.0f + 6.0f * drive);
+    const auto softScale = parameters.fx.distortionMode == DistortionMode::Soft
+        ? 1.0f / std::max(1.0e-8f, saturate(softGain)) : 1.0f;
+    const auto decimate = parameters.fx.distortionMode == DistortionMode::Decimate;
+    // Keep the hold clock in Hz across project rates, with fractional periods.
+    const auto clockStep = decimate ? std::min(1.0, 48000.0 / (sampleRate * (1.0 + 255.0 * drive * drive))) : 0.0;
+    if (!decimate)
+        decimationPhase = 1.0;
+
+    // Crossfade adjacent quantizers so an automated sweep has no whole-bit jumps.
+    const auto reduction = drive * 14.0f;
+    const auto steps = static_cast<int>(reduction);
+    const auto levels = static_cast<float>(1 << (16 - steps));
+    const auto fractionBits = progressive ? reduction - static_cast<float>(steps) : 0.0f;
+    const auto quantize = [](float sample, float scale) noexcept {
+        const auto scaled = std::clamp(sample, -1.0f, 1.0f) * scale;
+        return static_cast<float>(static_cast<int>(scaled + (scaled < 0.0f ? -0.5f : 0.5f))) / scale;
+    };
     auto distort = [&](float sample) noexcept {
         switch (parameters.fx.distortionMode)
         {
-            case DistortionMode::Soft: return saturate(sample, drive);
-            case DistortionMode::Clip: return clipDistort(sample, drive);
-            case DistortionMode::Fold: return foldDistort(sample, drive);
+            case DistortionMode::Soft: return progressive ? saturate(sample * softGain) * softScale : saturate(sample, drive);
+            case DistortionMode::Clip: return clipDistort(sample, 1.0f + drive * (progressive ? 1.0f + 9.0f * drive : 10.0f));
+            case DistortionMode::Fold: return foldDistort(sample, 1.0f + drive * (progressive ? drive * (2.0f + 12.0f * drive) : 14.0f));
             case DistortionMode::Decimate: return sample;
-            case DistortionMode::Bitcrush: {
-                const auto bits = std::clamp(16 - static_cast<int>(drive * 14.0f), 2, 16);
-                const auto levels = static_cast<float>(1 << bits);
-                const auto value = std::clamp(sample, -1.0f, 1.0f) * levels;
-                return static_cast<float>(static_cast<int>(value + (value < 0.0f ? -0.5f : 0.5f))) / levels;
-            }
+            case DistortionMode::Bitcrush:
+                return mix(quantize(sample, levels), quantize(sample, 0.5f * levels), fractionBits);
         }
         return sample;
     };
@@ -479,7 +513,7 @@ FxStereoFrame FxChain::processSaturation(FxStereoFrame input, const SynthParamet
             previousDistortionInput.left + (input.left - previousDistortionInput.left) * fraction,
             previousDistortionInput.right + (input.right - previousDistortionInput.right) * fraction
         };
-        if (parameters.fx.distortionMode == DistortionMode::Decimate)
+        if (decimate && !progressive)
         {
             if (decimationCounter-- <= 0)
             {
@@ -488,12 +522,24 @@ FxStereoFrame FxChain::processSaturation(FxStereoFrame input, const SynthParamet
             }
             subframe = decimated;
         }
+        else if (decimate)
+        {
+            if (decimationPhase >= 1.0)
+            {
+                decimated = subframe;
+                decimationPhase -= 1.0;
+            }
+            decimationPhase += clockStep;
+            subframe = decimated;
+        }
         else
             subframe = { distort(subframe.left), distort(subframe.right) };
         wet = distortionReconstruction.process(subframe);
     }
     previousDistortionInput = input;
-    return { mix(input.left, wet.left, mixStates[0]), mix(input.right, wet.right, mixStates[0]) };
+    // Fade in the 4x reconstruction path near zero to avoid a sudden phase change.
+    const auto amount = progressive ? mixStates[0] * std::min(1.0f, drive * 20.0f) : mixStates[0];
+    return { mix(input.left, wet.left, amount), mix(input.right, wet.right, amount) };
 }
 
 FxStereoFrame FxChain::processPhaser(FxStereoFrame input, const SynthParameters& parameters) noexcept
@@ -581,6 +627,15 @@ void FxChain::resetReverb() noexcept
     for (auto& diffuser : reverbDiffusers)
         diffuser.reset();
     reverbWasActive = false;
+}
+
+void FxChain::resetDistortion() noexcept
+{
+    previousDistortionInput = decimated = {};
+    decimationPhase = 1.0;
+    decimationCounter = 0;
+    distortionWasActive = false;
+    distortionReconstruction.reset();
 }
 
 void FxChain::resetChorus() noexcept

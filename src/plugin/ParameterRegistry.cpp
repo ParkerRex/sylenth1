@@ -421,6 +421,10 @@ std::vector<ParameterSpec> buildSpecs()
                         || (spec.id.rfind("transmod.", 0) == 0 && spec.id.ends_with(".pulse_width"));
                 }),
                 specs.end());
+    specs.push_back(boolParam("engine.tracking_filter", "Tracking Filter", "engine", false));
+    specs.back().auVersionHint = 5;
+    specs.push_back(boolParam("engine.progressive_distortion", "Progressive Distortion", "engine", false));
+    specs.back().auVersionHint = 5;
     return specs;
 }
 } // namespace

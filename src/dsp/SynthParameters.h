@@ -279,6 +279,7 @@ struct FilterParameters
     bool warmDrive = false;
     bool selfOscillation = false;
     bool nativeTopology = false;
+    bool trackingFilter = false;
 };
 
 enum class FilterInput
@@ -296,6 +297,7 @@ struct FilterControlParameters
     float resonance = 0.0f;
     float keytrack = 0.0f;
     float drive = 0.0f;
+    bool trackingFilter = false;
 };
 
 struct MasterParameters
@@ -429,6 +431,7 @@ struct FxParameters
     float reverbWidth = 1.0f;
     float compressorAttackMs = 4.0f;
     float compressorReleaseMs = 80.0f;
+    bool progressiveDistortion = false;
 };
 
 struct QualityParameters

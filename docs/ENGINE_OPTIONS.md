@@ -1,0 +1,25 @@
+# Optional engine modes
+
+Choose these switches from the host's automation parameter list or use
+`apply_batch` in [agent control](AGENT_CONTROL.md). Each defaults to off,
+including when loading a session or preset saved before the switch existed.
+Preset files include only enabled engine switches. Turn all switches off before
+saving a preset for an older version. An enabled switch requires a version that
+recognizes its ID. Host sessions retain every switch. Existing knob ranges
+and IDs stay the same.
+Set modes before playing a note. Switching algorithms while playing can change
+the waveform abruptly or clear the affected effect's history.
+
+Example for the line-oriented control interface
+
+```json
+{"version":1,"op":"apply_batch","values":{"engine.tracking_filter":true}}
+```
+
+## Tracking Filter (`engine.tracking_filter`)
+
+Compensate the four-pole filter feedback as cutoff and drive change. With self-oscillation on, this keeps ringing closer to the played pitch. High-pass modes subtract the driven pole outputs for stronger low-frequency rejection.
+
+## Progressive Distortion (`engine.progressive_distortion`)
+
+Enable distortion and raise its mix and drive. At zero drive the signal passes through unchanged. Soft, Clip and Fold use gradual gain curves, Bitcrush blends adjacent resolutions and Decimate keeps its hold time consistent across project rates.
