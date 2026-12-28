@@ -169,7 +169,8 @@ private:
         juce::ValueTree baseline;
     };
     void storeCurrentProgram();
-    juce::ValueTree createProgramBankState();
+    enum class BankDestination { File, Host };
+    juce::ValueTree createProgramBankState(BankDestination destination);
     bool restoreProgramBankState(const juce::ValueTree& bank, juce::String& message);
     void applyPendingProgramRequest();
     enum class MidiSource { host, keyboard };

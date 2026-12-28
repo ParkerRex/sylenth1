@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 
 #include "PluginEditor.h"
+#include "../dsp/ExactComparison.h"
 #include "../presets/PresetManager.h"
 #include "../presets/PresetValidator.h"
 
@@ -141,6 +142,26 @@ bool validProgramSound(const juce::ValueTree& state, juce::String& message)
         }
     }
     return true;
+}
+
+// Host recall fills missing parameters from the registry. Keep the active state
+// complete and omit only exact defaults in the host's nested bank snapshots.
+juce::ValueTree compactProgramSound(const juce::ValueTree& sound)
+{
+    juce::ValueTree result(sound.getType());
+    result.copyPropertiesFrom(sound, nullptr);
+    for (const auto& child : sound)
+    {
+        if (child.hasType("PARAM"))
+        {
+            const auto* spec = synth::findParameterSpec(child.getProperty("id").toString().toStdString());
+            const auto value = synth::parseStateParameterNumber(child.getProperty("value"));
+            if (spec != nullptr && value.has_value() && synth::exactlyEqual(*value, spec->defaultValue))
+                continue;
+        }
+        result.appendChild(child.createCopy(), nullptr);
+    }
+    return result;
 }
 
 float longestVoiceReleaseMs(const synth::SynthParameters& parameters) noexcept
@@ -2003,8 +2024,11 @@ bool SynthAudioProcessor::deleteCurrentProgram(juce::String& message)
     return applyPreparedPresetState(state, synth::fingerprintPresetState(replacement.baseline.isValid() ? replacement.baseline : state), "Program deleted", replacement.name, {}, message, false);
 }
 
-juce::ValueTree SynthAudioProcessor::createProgramBankState()
+juce::ValueTree SynthAudioProcessor::createProgramBankState(BankDestination destination)
 {
+    const auto snapshot = [destination](const juce::ValueTree& sound) {
+        return destination == BankDestination::Host ? compactProgramSound(sound) : sound.createCopy();
+    };
     const juce::ScopedLock operationLock(programLock);
     storeCurrentProgram();
     juce::ValueTree bank("PROGRAM_BANK");
@@ -2018,11 +2042,11 @@ juce::ValueTree SynthAudioProcessor::createProgramBankState()
         program.setProperty("index", index, nullptr);
         program.setProperty("name", slot.name, nullptr);
         if (slot.state.isValid())
-            program.appendChild(slot.state.createCopy(), nullptr);
+            program.appendChild(snapshot(slot.state), nullptr);
         if (slot.baseline.isValid())
         {
             juce::ValueTree baseline("BASELINE");
-            baseline.appendChild(slot.baseline.createCopy(), nullptr);
+            baseline.appendChild(snapshot(slot.baseline), nullptr);
             program.appendChild(baseline, nullptr);
         }
         bank.appendChild(program, nullptr);
@@ -2138,7 +2162,7 @@ bool SynthAudioProcessor::saveProgramBank(const juce::File& file, bool overwrite
     root->setProperty("schema_version", 1);
     root->setProperty("subbanks", subBankCount);
     root->setProperty("programs_per_subbank", programsPerSubBank);
-    root->setProperty("program_state_xml", createProgramBankState().toXmlString());
+    root->setProperty("program_state_xml", createProgramBankState(BankDestination::File).toXmlString());
     std::string error;
     if (!synth::writeOwnedStateFile(destination.getFullPathName().toStdString(), juce::JSON::toString(juce::var(root.release()), true), overwrite, error))
     {
@@ -2263,7 +2287,7 @@ void SynthAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     state.setProperty("current_preset_path", getCurrentPresetFilePath(), nullptr);
 
     state.removeChild(state.getChildWithName("PROGRAM_BANK"), nullptr);
-    state.appendChild(createProgramBankState(), nullptr);
+    state.appendChild(createProgramBankState(BankDestination::Host), nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
 }

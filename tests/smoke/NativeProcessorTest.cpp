@@ -755,6 +755,41 @@ bool engineSwitchesFollowHost()
         && !panel->getComponent().isVisible() && trigger->isVisible();
 }
 
+bool compactHostBankRoundTrip()
+{
+    SynthAudioProcessor source;
+    juce::String message;
+    if (!source.selectProgram(123, message)
+        || !writeParameter(source, "master.level_db", -18.0f)
+        || !source.selectProgram(124, message)
+        || !writeParameter(source, "engine.tracking_filter", 1.0f))
+        return false;
+    source.changeProgramName(123, "Quiet");
+    juce::MemoryBlock state;
+    source.getStateInformation(state);
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        SynthAudioProcessor restored;
+        restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        if (restored.getCurrentProgram() != 124 || restored.getProgramName(123) != "Quiet"
+            || !parameterMatches(restored, "engine.tracking_filter", 1.0f))
+            return false;
+        restored.getStateInformation(state);
+        const auto xml = juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
+        if (xml == nullptr)
+            return false;
+        const auto entry = juce::ValueTree::fromXml(*xml).getChildWithName("PROGRAM_BANK").getChild(123);
+        const auto baseline = entry.getChildWithName("BASELINE").getChild(0);
+        if (!baseline.isValid() || entry.getChild(0).getNumChildren() > 50 || baseline.getNumChildren() > 50
+            || !restored.selectProgram(123, message)
+            || !parameterMatches(restored, "engine.tracking_filter", 0.0f)
+            || !parameterMatches(restored, "master.level_db", -18.0f)
+            || !restored.resetCurrentPreset(message) || !parameterMatches(restored, "master.level_db", 0.0f))
+            return false;
+    }
+    return true;
+}
+
 bool invalidBankBaselinePreservesLiveState()
 {
     juce::TemporaryFile bank(".SynthiaBank");
@@ -1487,6 +1522,7 @@ int main()
     check(engineSwitchesFollowHost(), "engine switches reflect host updates and send a single gesture");
     check(sharedMidiMapPreservesOtherInstances(), "MIDI Learn and Forget preserve other instances' mappings");
     check(overwriteUpdatesStoredBaseline(), "saved baseline survives navigation, host restore and Reset");
+    check(compactHostBankRoundTrip(), "compact host bank preserves values, defaults and Reset");
     check(invalidBankBaselinePreservesLiveState(), "malformed bank baseline preserves live program and Reset");
     check(longPresetNameRoundTrip(), "round-trip long preset display name through host state");
     for (const auto rate : { 44100.0, 48000.0, 96000.0 })
