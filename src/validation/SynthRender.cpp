@@ -972,6 +972,8 @@ void applyPresetValue(synth::SynthParameters& parameters, const std::string& id,
     else if (id == "engine.static_chorus") parameters.fx.staticChorus = numeric >= 0.5f;
     else if (id == "engine.diffuse_delay") parameters.fx.diffuseDelay = numeric >= 0.5f;
     else if (id == "engine.matrix_room") parameters.fx.matrixRoom = numeric >= 0.5f;
+    else if (id == "engine.curved_envelopes") parameters.curvedEnvelopes = numeric >= 0.5f;
+    else if (id == "engine.rounded_glide") parameters.roundedGlide = numeric >= 0.5f;
     else if (id == "filter_control.warm_drive") parameters.filterControl.warmDrive = numeric >= 0.5f;
     else if (id == "voice.mode") parameters.voiceMode = static_cast<synth::VoiceMode>(choice);
     else if (id == "voice.polyphony") parameters.polyphony = static_cast<int>(std::round(numeric));
