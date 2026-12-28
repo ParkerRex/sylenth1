@@ -97,7 +97,7 @@ bool auditionLifecycle()
     auto play = [&] { return processor.startAudition() && waitForPreview(processor); };
     auto silent = [&] {
         processor.processBlock(audio, midi);
-        return !processor.isAuditioning() && audio.getMagnitude(0, 256) == 0.0f;
+        return !processor.isAuditioning() && audio.getMagnitude(0, 256) <= 0.0f;
     };
 
     if (!play() || processor.getDiagnosticsSnapshot().activeVoices != 0) return false;
@@ -1290,12 +1290,12 @@ int main()
     check(overwriteUpdatesStoredBaseline(), "saved baseline survives navigation, host restore and Reset");
     check(invalidBankBaselinePreservesLiveState(), "malformed bank baseline preserves live program and Reset");
     check(longPresetNameRoundTrip(), "round-trip long preset display name through host state");
-    check(auditionLifecycle(), "audition is bounded, cancellable and independent of host MIDI");
-    check(browseOwnedFiles(), "library filters, favorites, explicit loading and self-contained recall");
     check(hostTailIncludesDelayedRelease(), "host tail covers the delayed release");
     check(overlappingKeyboardNotes(true, false), "keyboard release preserves the host note");
     check(overlappingKeyboardNotes(false, false), "host release preserves the keyboard note");
     check(overlappingKeyboardNotes(true, true), "keyboard overflow preserves the host note");
+    check(auditionLifecycle(), "audition is bounded, cancellable and independent of host MIDI");
+    check(browseOwnedFiles(), "library filters, favorites, explicit loading and self-contained recall");
     check(editorClosePreservesHostAudio(), "editor close preserves the host note");
     check(transportReleasesLatchedArp(true), "transport stop clears held arp");
     check(transportReleasesLatchedArp(false), "transport seek clears held arp");
