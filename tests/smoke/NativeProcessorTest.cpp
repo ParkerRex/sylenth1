@@ -1,5 +1,6 @@
 #include "../../src/dsp/ExactComparison.h"
 #include "../../src/plugin/PluginProcessor.h"
+#include "../../src/plugin/ProgramBrowser.h"
 
 #include <cmath>
 #include <iostream>
@@ -67,6 +68,240 @@ private:
     int starts = 0, ends = 0, changes = 0;
     bool active = false, valid = true;
 };
+
+bool waitForPreview(SynthAudioProcessor& processor)
+{
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    for (int step = 0; step < 2000 && processor.isAuditioning(); ++step)
+    {
+        processor.processBlock(buffer, midi);
+        if (buffer.getMagnitude(0, 256) > 1.0e-5f) return true;
+        juce::Thread::sleep(2);
+    }
+    return false;
+}
+
+bool editorRestartsAudition()
+{
+    SynthAudioProcessor processor;
+    processor.prepareToPlay(48000.0, 256);
+    auto open = [&]() {
+        auto editor = std::unique_ptr<juce::AudioProcessorEditor>(processor.createEditor());
+        if (editor)
+        {
+            editor->setVisible(false);
+            editor->addToDesktop(juce::ComponentPeer::windowIsTemporary);
+        }
+        return editor;
+    };
+    auto editor = open();
+    auto show = [&]() -> ProgramBrowser* {
+        if (!editor) return nullptr;
+        auto* action = findAccessibleControl(*editor, "Preset browser");
+        auto* browser = findAccessibleControl(*editor, "Bank programs");
+        if (!action || !browser) return nullptr;
+        auto* trigger = &action->getComponent();
+        const auto time = juce::Time::getCurrentTime();
+        const juce::Point<float> point { 10.0f, 10.0f };
+        trigger->mouseDown({ juce::Desktop::getInstance().getMainMouseSource(), point, juce::ModifierKeys::leftButtonModifier,
+                             0, 0, 0, 0, 0, trigger, trigger, time, point, time, 1, false });
+        return dynamic_cast<ProgramBrowser*>(&browser->getComponent());
+    };
+    auto* bank = show();
+    auto press = [&](const char* name) {
+        if (!bank || !bank->isVisible()) return false;
+        for (auto* child : bank->getChildren())
+            if (child->isVisible() && child->isEnabled() && child->getTitle() == name)
+                if (auto* button = dynamic_cast<juce::TextButton*>(child))
+                {
+                    button->onClick();
+                    return true;
+                }
+        return false;
+    };
+    if (!press("Audition") || !waitForPreview(processor) || !press("Stop") || processor.isAuditioning())
+        return false;
+
+    // No sleep or audio block between cancelling a render and requesting its replacement.
+    if (!press("Audition") || !press("Stop") || !press("Audition") || !waitForPreview(processor))
+        return false;
+    if (!press("Stop") || !press("Audition")) return false;
+    processor.reset();
+    bank->refresh();
+    if (!press("Audition") || !waitForPreview(processor) || !press("Close") || processor.isAuditioning())
+        return false;
+    bank = show();
+    if (!press("Audition") || !processor.isAuditioning()) return false;
+    editor.reset();
+    if (processor.isAuditioning()) return false;
+    editor = open();
+    bank = show();
+    return press("Audition") && waitForPreview(processor) && press("Stop") && !processor.isAuditioning()
+        && processor.getDiagnosticsSnapshot().midiEvents == 0;
+}
+
+bool auditionLifecycle()
+{
+    struct Head final : juce::AudioPlayHead
+    {
+        PositionInfo position;
+        juce::Optional<PositionInfo> getPosition() const override { return position; }
+    } head;
+    SynthAudioProcessor processor;
+    if (processor.startAudition()) return false;
+    processor.setPlayHead(&head);
+    processor.prepareToPlay(48000.0, 256);
+    juce::AudioBuffer<float> audio(2, 256);
+    juce::MidiBuffer midi;
+    auto play = [&] { return processor.startAudition() && waitForPreview(processor); };
+    auto silent = [&] {
+        processor.processBlock(audio, midi);
+        return !processor.isAuditioning() && audio.getMagnitude(0, 256) <= 0.0f;
+    };
+
+    if (!play() || processor.getDiagnosticsSnapshot().activeVoices != 0) return false;
+    processor.stopAudition();
+    if (!silent() || !play()) return false;
+    processor.reset();
+    if (!silent() || !play()) return false;
+    processor.setNonRealtime(true);
+    if (!silent() || processor.startAudition()) return false;
+    processor.setNonRealtime(false);
+    head.position.setIsPlaying(true);
+    if (!play()) return false;
+    head.position.setIsPlaying(false);
+    if (!silent() || !play()) return false;
+    midi.addEvent(juce::MidiMessage::allSoundOff(1), 0);
+    if (!silent() || !play()) return false;
+    processor.releaseResources();
+    if (processor.isAuditioning() || processor.startAudition()) return false;
+
+    processor.prepareToPlay(44100.0, 256);
+    if (!writeParameter(processor, "arp.enabled", 1.0f) || !writeParameter(processor, "arp.hold", 1.0f)
+        || !play())
+        return false;
+    for (int block = 0; block < 140; ++block)
+    {
+        processor.processBlock(audio, midi);
+        if (!(audio.getMagnitude(0, 256) <= 0.35001f)) return false;
+    }
+    if (!silent() || processor.getDiagnosticsSnapshot().midiEvents != 1) return false;
+
+    processor.prepareToPlay(96000.0, 256);
+    if (!writeParameter(processor, "arp.enabled", 0.0f)) return false;
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+        if (!play()) return false;
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+        processor.processBlock(audio, midi);
+    }
+    for (int block = 0; block < 20; ++block)
+        processor.processBlock(audio, midi);
+    if (processor.isAuditioning() || processor.getDiagnosticsSnapshot().activeVoices != 1
+        || audio.getMagnitude(0, 256) <= 1.0e-5f)
+        return false;
+    midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+    for (int block = 0; block < 512; ++block)
+        processor.processBlock(audio, midi);
+    if (processor.getDiagnosticsSnapshot().activeVoices != 0 || !processor.startAudition()) return false;
+    // Cancel while the worker may still be preparing audio.
+    processor.requestPanic();
+    juce::Thread::sleep(50);
+    return silent();
+}
+
+bool browseOwnedFiles()
+{
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("SynthiaLibrary", "", true);
+    if (!root.createDirectory().wasOk()) return false;
+    struct Cleanup
+    {
+        juce::File directory;
+        ~Cleanup() { directory.deleteRecursively(); }
+    } cleanup { root };
+
+    const auto user = root.getChildFile("User");
+    const auto extra = root.getChildFile("More");
+    const auto file = extra.getChildFile("Nested/Own.SynthiaPreset");
+    const auto favorites = root.getChildFile("Favorites.json");
+    const auto folder = root.getChildFile("ExtraPresetFolder.txt");
+    SynthAudioProcessor source;
+    juce::String message;
+    if (!user.createDirectory().wasOk() || !file.getParentDirectory().createDirectory().wasOk()
+        || !folder.replaceWithText(extra.getFullPathName())
+        || !writeParameter(source, "layer.1.osc.1.octave", 2.0f)
+        || !source.savePresetFile(file, "Owned test", message))
+        return false;
+
+    SynthAudioProcessor target;
+    PresetLibrary::Paths paths { synth::factoryPresetDirectory(), user.getFullPathName().toStdString(),
+                                 favorites.getFullPathName().toStdString() };
+    ProgramBrowser bank(target, paths);
+    const auto bankPress = [&](const juce::String& title) {
+        for (auto* control : bank.getChildren())
+            if (control->getTitle() == title)
+                if (auto* key = dynamic_cast<juce::TextButton*>(control))
+                {
+                    key->onClick();
+                    return true;
+                }
+        return false;
+    };
+    bank.open();
+    if (!bankPress("Favorite program") || !target.selectProgram(1, message)) return false;
+    bank.open();
+    if (!bankPress("Next favorite") || target.getCurrentProgram() != 0 || !bankPress("Unfavorite program"))
+        return false;
+    PresetLibrary library(target, paths);
+    const auto button = [&library](const juce::String& name) -> juce::TextButton* {
+        for (auto* c : library.getChildren())
+            if (c->isVisible() && c->isEnabled() && c->getTitle() == name)
+                return dynamic_cast<juce::TextButton*>(c);
+        return nullptr;
+    };
+    const auto press = [&button](const juce::String& name) {
+        auto* control = button(name);
+        if (control == nullptr) return false;
+        control->onClick();
+        return true;
+    };
+    const auto ready = [&] {
+        for (int i = 0; i < 1000; ++i)
+        {
+            library.refresh();
+            if (button("Refresh") != nullptr) return true;
+            juce::Thread::sleep(5);
+        }
+        return false;
+    };
+    library.open();
+    if (!ready() || !press("My sounds") || !press("Favorite Owned test") || !press("Refresh")
+        || !ready() || !press("Favorites") || !press("Owned test") || target.getCurrentPresetName() != "Init"
+        || !parameterMatches(target, "layer.1.osc.1.octave", 0.0f))
+        return false;
+
+    target.prepareToPlay(48000.0, 256);
+    if (!press("Audition") || !waitForPreview(target) || target.getCurrentPresetName() != "Init"
+        || !parameterMatches(target, "layer.1.osc.1.octave", 0.0f) || !press("Stop") || target.isAuditioning())
+        return false;
+    const auto content = file.loadFileAsString();
+    if (!file.replaceWithText("{}") || !press("Load into 001") || target.getCurrentPresetName() != "Init"
+        || !file.replaceWithText(content) || !target.selectProgram(1, message)
+        || target.loadPresetFile(file, message, 0) || !target.selectProgram(0, message)
+        || !press("Load into 001") || target.getCurrentPresetName() != "Owned test"
+        || !press("Unfavorite Owned test") || button("Owned test") != nullptr
+        || !press("Forget") || !ready() || !press("My sounds") || button("Owned test") != nullptr
+        || file.loadFileAsString() != content)
+        return false;
+    juce::MemoryBlock state;
+    target.getStateInformation(state);
+    if (!file.deleteFile()) return false;
+    SynthAudioProcessor restored;
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    return restored.getCurrentPresetName() == "Owned test"
+        && parameterMatches(restored, "layer.1.osc.1.octave", 2.0f);
+}
 
 bool browseBank(SynthAudioProcessor& processor, juce::Component& editor)
 {
@@ -1221,6 +1456,9 @@ int main()
     check(overlappingKeyboardNotes(true, false), "keyboard release preserves the host note");
     check(overlappingKeyboardNotes(false, false), "host release preserves the keyboard note");
     check(overlappingKeyboardNotes(true, true), "keyboard overflow preserves the host note");
+    check(editorRestartsAudition(), "editor restarts a stopped, reset or closed audition");
+    check(auditionLifecycle(), "audition is bounded, cancellable and independent of host MIDI");
+    check(browseOwnedFiles(), "library filters, favorites, explicit loading and self-contained recall");
     check(editorClosePreservesHostAudio(), "editor close preserves the host note");
     check(transportReleasesLatchedArp(true), "transport stop clears held arp");
     check(transportReleasesLatchedArp(false), "transport seek clears held arp");

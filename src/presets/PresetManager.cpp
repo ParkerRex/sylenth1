@@ -778,6 +778,38 @@ std::string presetFavoriteKey(PresetSource source, const std::string& presetId, 
     return prefix + ":" + normalizedFavoritePath(path);
 }
 
+std::optional<PresetSummary> readPresetSummary(const std::filesystem::path& path,
+                                               PresetSource source,
+                                               const std::vector<std::string>& favoriteKeys)
+{
+    const auto validation = validatePresetFile(path);
+    if (!validation.passed())
+        return std::nullopt;
+
+    auto object = readPresetObject(path);
+    if (object == nullptr)
+        return std::nullopt;
+
+    PresetSummary summary;
+    summary.path = path;
+    summary.id = propertyString(*object, "id");
+    summary.displayName = propertyString(*object, "display_name");
+    summary.author = propertyString(*object, "author");
+    summary.description = propertyString(*object, "description");
+    summary.tags = propertyStringArray(*object, "tags");
+    summary.bank = browserMetadataString(*object, "bank");
+    if (summary.bank.empty())
+        summary.bank = defaultBankForSource(source);
+    summary.category = browserMetadataString(*object, "category");
+    if (summary.category.empty())
+        summary.category = defaultCategoryForSource(source, summary.tags);
+    summary.source = source;
+    summary.factory = source == PresetSource::Factory;
+    summary.favoriteKey = presetFavoriteKey(source, summary.id, summary.path);
+    summary.favorite = containsFavoriteKey(favoriteKeys, summary.favoriteKey);
+    return summary;
+}
+
 std::vector<PresetSummary> scanPresetDirectory(const std::filesystem::path& directory, bool factory)
 {
     return scanPresetDirectory(directory, factory ? PresetSource::Factory : PresetSource::User, {});
@@ -813,32 +845,8 @@ std::vector<PresetSummary> scanPresetDirectory(const std::filesystem::path& dire
             continue;
         }
 
-        const auto validation = validatePresetFile(entry.path());
-        if (!validation.passed())
-            continue;
-
-        auto object = readPresetObject(entry.path());
-        if (object == nullptr)
-            continue;
-
-        PresetSummary summary;
-        summary.path = entry.path();
-        summary.id = propertyString(*object, "id");
-        summary.displayName = propertyString(*object, "display_name");
-        summary.author = propertyString(*object, "author");
-        summary.description = propertyString(*object, "description");
-        summary.tags = propertyStringArray(*object, "tags");
-        summary.bank = browserMetadataString(*object, "bank");
-        if (summary.bank.empty())
-            summary.bank = defaultBankForSource(source);
-        summary.category = browserMetadataString(*object, "category");
-        if (summary.category.empty())
-            summary.category = defaultCategoryForSource(source, summary.tags);
-        summary.source = source;
-        summary.factory = source == PresetSource::Factory;
-        summary.favoriteKey = presetFavoriteKey(source, summary.id, summary.path);
-        summary.favorite = containsFavoriteKey(favoriteKeys, summary.favoriteKey);
-        presets.push_back(summary);
+        if (auto summary = readPresetSummary(entry.path(), source, favoriteKeys))
+            presets.push_back(std::move(*summary));
     }
 
     std::sort(presets.begin(), presets.end(), [](const auto& a, const auto& b) {

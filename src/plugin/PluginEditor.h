@@ -15,6 +15,11 @@ public:
     ~SynthAudioProcessorEditor() override;
     void paint(juce::Graphics&) override;
     void resized() override;
+    void visibilityChanged() override
+    {
+        juce::AudioProcessorEditor::visibilityChanged();
+        if (!isVisible()) static_cast<SynthAudioProcessor&>(processor).stopAudition();
+    }
 
 private:
     class ClassicSurface;

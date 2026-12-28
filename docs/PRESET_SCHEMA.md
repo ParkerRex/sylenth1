@@ -41,9 +41,15 @@ Create-new saves use exclusive creation and reject an existing destination. Over
 
 The host sees 512 programs, divided into four subbanks of 128. Display numbering may be one-based; the processor API and persisted indices are zero-based. Startup slot 0 is Init, subsequent first-subbank slots contain owned factory patches, and the remaining slots are Init.
 
-Choose **PRESETS** or **MENU → Preset browser** to browse the current bank. Each page shows 64 programs numbered across the full bank (001–512). The range buttons and Page Up or Page Down browse pages without loading a sound. Click a program or use the arrow keys to select it. Escape or Close returns to the editor with that selection. The LCD shows the number within the active subbank. File loading stays in **MENU**.
+Choose **PRESETS** or **MENU → Preset browser** to browse the current bank. Each page shows 64 programs numbered across the full bank (001–512). The range buttons and Page Up or Page Down browse pages without loading a sound. Click a program or use the arrow keys to select it. Escape or Close returns to the editor with that selection. The LCD shows the number within the active subbank. Use **Favorite** to mark the selected bank program and **Next favorite** to jump between marked slots. These local bookmarks use the slot and program name, so renaming a slot or changing banks can hide or reuse a bookmark.
 
-![Installed Linux VST3 browser with program 003 selected](assets/screenshots/program-browser.png)
+**Library** shows the factory files and your own `.SynthiaPreset` files. Use **My sounds** for user files, **Add folder** for one additional directory, and **Forget** to remove its location without deleting files. The browser scans up to 4096 entries per root, skips symlinks and files larger than 1 MiB, and shows only validated presets. Search by name, category or tag. File favorites are separate from bank bookmarks. Select a row to inspect its path. **Load into** replaces the numbered program and its reset baseline, so save any edits first. **Bank** returns without loading. Single-file loading also remains available in **MENU**.
+
+**Audition** plays one C4 through the live output for up to 800 ms. It uses the current sound in the bank view or the selected file in the library. The file preview leaves your bank and host notes intact. Use **Stop** to cancel. Changing the selected file, closing the browser or editor, a transport stop or seek, or a panic also cancels playback. The preview uses an independent engine with a short fade and a peak cap, so it does not measure the final mix level. Hosts must provide live audio callbacks. Offline rendering disables previews.
+
+![Bank bookmarks and audition in the macOS editor](assets/screenshots/program-browser.png)
+
+![The macOS library with factory presets and a locally saved test patch](assets/screenshots/preset-library.png)
 
 Program navigation stores the current edited sound in its program slot before selecting another slot. Changes remain available when returning to that program. The original baseline remains unchanged across navigation, allowing Reset to restore the program's original sound.
 
@@ -109,8 +115,8 @@ The tool renders three isolated notes per patch (MIDI 48, 60 and 72, velocity 96
 
 ## MIDI Learn and UI Performance
 
-Per-control Learn, Cancel and Forget use the processor's MIDI assignment API. Learned CC maps remain in `~/Music/ParkerX/synthia/MidiControllerMap.json`, with `schema_version: 1` and `mappings` records containing `cc` and `parameter_id`. Each CC controls one automatable parameter and each parameter has one learned CC. Sustain and safety CCs are reserved. The map is published as fixed atomic indices; learned values are applied through the control timer.
+Per-control Learn, Cancel and Forget use the processor's MIDI assignment API. Learned CC maps remain in `~/Music/ParkerX/Synthia/MidiControllerMap.json`, with `schema_version: 1` and `mappings` records containing `cc` and `parameter_id`. Each CC controls one automatable parameter and each parameter has one learned CC. Sustain and safety CCs are reserved. The map is published as fixed atomic indices; learned values are applied through the control timer.
 
 The UI keyboard and wheels submit short MIDI messages to a fixed 256-entry queue. The audio callback drains them before rendering. Unsupported messages and a full queue return failure. If overflow would lose a note release or panic message, the next block discards the queued UI events and panics the voices. Pitch and modulation wheels publish their latest values separately from the queue, so a full note queue cannot discard the final pitch-center event. Host SysEx and other messages longer than three bytes are skipped before constructing owning MIDI messages, avoiding payload allocation on the audio thread.
 
-Favorites remain in `~/Music/ParkerX/synthia/PresetFavorites.json`; user patches remain under `~/Music/ParkerX/synthia/Presets`. Neither sidecar is copied into factory patches. Factory resources are read-only in the browser, with source-directory fallback for development.
+Favorites remain in `~/Music/ParkerX/Synthia/PresetFavorites.json`; user patches remain under `~/Music/ParkerX/Synthia/Presets`. The extra folder path is kept alongside the favorites in `ExtraPresetFolder.txt`. These local settings stay outside factory patches and host state. Factory resources are read-only in the browser, with source-directory fallback for development.

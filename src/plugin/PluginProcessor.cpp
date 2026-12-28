@@ -153,7 +153,7 @@ float longestVoiceReleaseMs(const synth::SynthParameters& parameters) noexcept
 }
 } // namespace
 
-SynthAudioProcessor::SynthAudioProcessor(std::filesystem::path mapFile)
+SynthAudioProcessor::SynthAudioProcessor(SnapshotOnly, std::filesystem::path mapFile)
     : AudioProcessor(BusesProperties()
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "SYNTHIA_STATE", synth::createParameterLayout()),
@@ -164,6 +164,11 @@ SynthAudioProcessor::SynthAudioProcessor(std::filesystem::path mapFile)
         parameterIndex.store(-1, std::memory_order_relaxed);
 
     cacheParameterPointers();
+}
+
+SynthAudioProcessor::SynthAudioProcessor(std::filesystem::path mapFile)
+    : SynthAudioProcessor(SnapshotOnly {}, std::move(mapFile))
+{
     programs[0].state = parameters.copyState().createCopy();
     programs[0].baseline = programs[0].state.createCopy();
     const auto factoryPresets = synth::scanPresetDirectory(synth::factoryPresetDirectory(), true);
@@ -190,14 +195,34 @@ SynthAudioProcessor::SynthAudioProcessor(std::filesystem::path mapFile)
 
 SynthAudioProcessor::~SynthAudioProcessor()
 {
+    if (!isTimerRunning()) return;
     stopTimer();
     for (const auto& spec : synth::getParameterSpecs())
         if (spec.presetSerialized)
             parameters.removeParameterListener(juce::String(spec.id), this);
 }
 
+bool SynthAudioProcessor::startAudition(const juce::File& file)
+{
+    const juce::ScopedLock operationLock(programLock);
+    if (isNonRealtime()) return false;
+    return audition.start(diagnosticSampleRate.load(), [&]() -> std::optional<synth::SynthParameters> {
+        const auto bpm = diagnosticTempoBpm.load();
+        if (file == juce::File()) return readParameters(bpm, false);
+        if (!file.existsAsFile() || file.isSymbolicLink() || file.getSize() > 1024 * 1024) return {};
+        // Map through the same registry and conversion as live playback,
+        // without touching the host bank, listeners, MIDI map or timers.
+        auto reader = std::make_unique<SynthAudioProcessor>(SnapshotOnly {}, std::filesystem::path {});
+        const auto loaded = synth::preparePresetState(reader->parameters, file.getFullPathName().toStdString());
+        if (!loaded.loaded) return {};
+        reader->parameters.replaceState(loaded.state);
+        return reader->readParameters(bpm, false);
+    });
+}
+
 void SynthAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
+    stopAudition();
     wasPlaying = false;
     nextHostSample.reset();
     noteOwners.fill({});
@@ -208,6 +233,8 @@ void SynthAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
 void SynthAudioProcessor::releaseResources()
 {
+    stopAudition();
+    diagnosticSampleRate.store(0.0);
     noteOwners.fill({});
     engine.reset();
 }
@@ -224,6 +251,7 @@ void SynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     juce::ScopedNoDenormals noDenormals;
     const auto totalSamples = buffer.getNumSamples();
 
+    if (isNonRealtime() && isAuditioning()) stopAudition();
     auto clearForStateUpdate = [this, &buffer, &midiMessages, totalSamples] {
         buffer.clear();
         midiMessages.clear();
@@ -283,6 +311,7 @@ void SynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         uiLfoPhase.store(engine.getMonoLfoPhase(), std::memory_order_relaxed);
         uiLfoValue.store(engine.getMonoLfoValue(), std::memory_order_relaxed);
         uiLfoVoiceActive.store(false, std::memory_order_relaxed);
+        audition.mix(buffer);
         return;
     }
 
@@ -315,6 +344,7 @@ void SynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     const auto usesMonoLfo = parameterSnapshot.lfo.free || parameterSnapshot.lfo.mono
         || parameterSnapshot.lfo.gateMode == synth::LfoGateMode::Mono
         || parameterSnapshot.lfo.gateMode == synth::LfoGateMode::Song;
+    audition.mix(buffer);
     publishUiVisuals(buffer, totalSamples, blockActiveVoices, usesMonoLfo);
 
     diagnosticPeak.store(blockPeak, std::memory_order_relaxed);
@@ -382,6 +412,7 @@ void SynthAudioProcessor::handleMidiMessage(const juce::MidiMessage& message, Mi
             releaseKeyboardNotes();
         else
         {
+            stopAudition();
             noteOwners.fill({});
             if (message.isAllSoundOff())
                 engine.panic();
@@ -1018,6 +1049,7 @@ float SynthAudioProcessor::updateTransport(int blockSamples) noexcept
     const auto playing = position->getIsPlaying();
     const auto sample = position->getTimeInSamples();
     const auto jumped = playing && sample && nextHostSample && *sample != *nextHostSample;
+    if (wasPlaying && (!playing || jumped)) stopAudition();
     if (wasPlaying && (!playing || jumped) && engine.hasPendingArpeggiatorEvents())
     {
         // End the previous transport's generated notes before handling new block MIDI.
@@ -1106,9 +1138,14 @@ juce::File SynthAudioProcessor::getUserPresetDirectory() const
     return juceFileForPath(synth::defaultUserPresetDirectory());
 }
 
-bool SynthAudioProcessor::loadPresetFile(const juce::File& file, juce::String& message)
+bool SynthAudioProcessor::loadPresetFile(const juce::File& file, juce::String& message, std::optional<int> expectedSlot)
 {
     const juce::ScopedLock operationLock(programLock);
+    if (expectedSlot && *expectedSlot != getCurrentProgram())
+    {
+        message = "Program changed. Check the destination and try again.";
+        return false;
+    }
     const auto result = synth::preparePresetState(parameters, file.getFullPathName().toStdString());
     if (!result.loaded)
     {
@@ -1501,6 +1538,7 @@ SynthAudioProcessor::DiagnosticsSnapshot SynthAudioProcessor::getDiagnosticsSnap
 
 void SynthAudioProcessor::requestPanic() noexcept
 {
+    stopAudition();
     panicRequested.store(true, std::memory_order_release);
 }
 
@@ -1700,7 +1738,7 @@ bool SynthAudioProcessor::applyPreparedPresetState(const juce::ValueTree& state,
     message = status;
     setPresetMetadata(presetName, message, presetFilePath);
     setPresetBaselineFingerprint(baselineFingerprint);
-    panicRequested.store(true, std::memory_order_release);
+    requestPanic();
     return true;
 }
 
@@ -2261,7 +2299,7 @@ void SynthAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
                 setPresetMetadata(presetName, "Host state restored", presetPath);
                 const auto& restoredProgram = programs[static_cast<std::size_t>(getCurrentProgram())];
                 setPresetBaselineFingerprint(synth::fingerprintPresetState(restoredProgram.baseline.isValid() ? restoredProgram.baseline : migratedState));
-                panicRequested.store(true, std::memory_order_release);
+                requestPanic();
             }
         }
     }
