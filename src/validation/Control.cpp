@@ -128,6 +128,8 @@ const Json& operations()
         add("validate_preset", "Validate a local owned preset without applying it.", { { "path", text } }, { "path" });
         add("load_preset", "Load a local owned preset over Init.", { { "path", text } }, { "path" });
         add("capture_preset", "Return the current owned preset document.");
+        add("restore_preset", "Restore a captured SynthiaPreset document over Init without file access.",
+            { { "document", { { "type", "object" } } } }, { "document" });
         add("save_preset", "Save the current owned preset to a .SynthiaPreset file.",
             { { "path", text }, { "overwrite", flag } }, { "path" });
         add("render", "Render ordered sample events to a stereo .wav file. The tail follows the requested frames.",
@@ -431,15 +433,22 @@ Json execute(State& state, const Files& files, const std::string& name, const Js
         prepared = prepareRandomizedPresetState(state, args.at("seed").get<std::uint32_t>());
     else
     {
-        const auto path = args.at("path").get<std::string>();
-        std::string data;
-        if (auto error = files.readPreset(path, data); !error.empty())
-            return failure("io", error, path);
-        const auto doc = parse(data);
+        std::string field = "document";
+        Json doc;
+        if (name == "restore_preset")
+            doc = args.at("document");
+        else
+        {
+            field = args.at("path").get<std::string>();
+            std::string data;
+            if (auto error = files.readPreset(field, data); !error.empty())
+                return failure("io", error, field);
+            doc = parse(data);
+        }
         if (!doc.contains("version") || !doc.at("version").is_number_integer() || doc.at("version") != 1
             || !doc.contains("preset") || !doc.at("preset").contains("schema_version")
             || !doc.at("preset").at("schema_version").is_number_integer() || doc.at("preset").at("schema_version") != 2)
-            return failure("preset", "expected envelope v1 with preset schema 2", path);
+            return failure("preset", "expected envelope v1 with preset schema 2", field);
         prepared = preparePresetDocument(state, juce::JSON::parse(juce::String(doc.dump())));
     }
     if (!prepared.loaded)

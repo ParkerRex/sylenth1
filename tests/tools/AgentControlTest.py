@@ -1,5 +1,6 @@
 """Black-box control checks. All files and synthetic notes belong to this run."""
 
+from contextlib import contextmanager
 import json
 import math
 import os
@@ -15,6 +16,8 @@ import wave
 
 RENDERER = Path(sys.argv.pop(1)).resolve()
 LEVEL = "master.level_db"
+MODE = "engine.tracking_filter"
+TRANSPORTS = (None, "2025-06-18", "2025-11-25")
 ON = {"type": "note_on", "note": 60, "velocity": 88, "sample": 317}
 OFF = {"type": "note_off", "note": 60, "sample": 4401}
 PANIC = {"type": "panic", "sample": 7219}
@@ -56,6 +59,52 @@ class ControlTest(unittest.TestCase):
             if not r["ok"]:
                 self.assertTrue(r["error"]["code"] and r["error"]["message"])
         return responses
+
+    @contextmanager
+    def session(self, protocol, *, files=False):
+        """Feed replies back into the same CLI or MCP process."""
+        args = [RENDERER, "--mcp" if protocol else "--control"]
+        if files:
+            args.extend(["--root", self.root])
+        with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, cwd=self.root) as process:
+            def send(request):
+                process.stdin.write(lines([request]))
+                process.stdin.flush()
+
+            request_id = 0
+
+            def rpc(method, **params):
+                nonlocal request_id
+                request_id += 1
+                send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+                return json.loads(process.stdout.readline())["result"]
+
+            if protocol:
+                init = rpc("initialize", protocolVersion=protocol, capabilities={},
+                           clientInfo={"name": "control-test", "version": "1"})
+                self.assertEqual(init["protocolVersion"], protocol)
+                send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+            status = 0
+
+            def call(op, **args):
+                nonlocal status
+                if protocol:
+                    result = rpc("tools/call", name=op, arguments={"version": 1, **args})
+                    reply = result["structuredContent"]
+                    self.assertEqual(result["isError"], not reply["ok"])
+                    self.assertEqual(json.loads(result["content"][0]["text"]), reply)
+                else:
+                    send(command(op, **args))
+                    reply = json.loads(process.stdout.readline())
+                    if not reply["ok"]:
+                        status = 2
+                return reply
+
+            yield call
+            process.stdin.close()
+            self.assertEqual(process.wait(timeout=10), status)
 
     def audio(self, name):
         with wave.open(str(self.root / name), "rb") as wav:
@@ -99,6 +148,29 @@ class ControlTest(unittest.TestCase):
         self.call(command("apply_batch", values={"fx.phaser_feedback": 0.95, "fx.chorus_depth_ms": 0.1}))
         bad = [batch(1e100), batch(-1e100), command("apply_batch", values={"fx.phaser_feedback": 0.951})]
         self.assertFalse(any(r["ok"] for r in self.call(*bad, code=2)))
+
+    def test_restore_capture_without_files(self):
+        for protocol in TRANSPORTS:
+            with self.subTest(protocol=protocol), self.session(protocol) as call:
+                tools = call("capabilities")["result"]["tools"]
+                self.assertIn("restore_preset", [tool["name"] for tool in tools])
+                self.assertTrue(call("apply_batch", values={LEVEL: -12, MODE: False})["ok"])
+                before = call("describe_parameters")["result"]
+                document = call("capture_preset")["result"]
+                self.assertNotIn(MODE, document["preset"]["parameters"])
+
+                self.assertTrue(call("apply_batch", values={LEVEL: -6, MODE: True})["ok"])
+                changed = call("describe_parameters")["result"]
+                self.assertNotEqual(before, changed)
+                bad = {**document, "preset": {**document["preset"], "schema_version": 42}}
+                rejected = call("restore_preset", document=bad)
+                self.assertEqual(rejected["error"]["code"], "preset")
+                self.assertEqual(call("describe_parameters")["result"], changed)
+
+                self.assertTrue(call("restore_preset", document=document)["ok"])
+                self.assertEqual(call("describe_parameters")["result"], before)
+                self.assertEqual(call("capture_preset")["result"], document)
+                self.assertEqual(list(self.root.iterdir()), [])
 
     def test_engine_preset_interchange(self):
         desc, = self.call(command("describe_parameters"))

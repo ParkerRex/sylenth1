@@ -59,6 +59,7 @@ Include `"version":1` in every call. For the CLI, put the operation name in `op`
 | `randomize` | Integer `seed` from 0 to 2147483647 | Replace the patch with a seeded native randomized state |
 | `validate_preset`, `load_preset` | `path` | Validate the [owned preset](PRESET_SCHEMA.md) envelope v1 and payload schema 2. Only load replaces the sound, starting from defaults. |
 | `capture_preset` | None | Owned patch document in memory |
+| `restore_preset` | `document` | Validate the captured object and replace the patch over Init. Returns the patch name. |
 | `save_preset` | `path`, optional `overwrite` | Write the captured sound with user metadata. Browser metadata from imported files is not preserved. |
 | `render` | `path`, `frames`, `events`, optional `tail`, `block_size`, `sample_rate`, `overwrite` | Relative artifact path, total frames, sample rate, block size, channel count, final active voice count, pre-PCM peak and RMS |
 
@@ -77,6 +78,31 @@ Successful replies have `version`, `ok:true` and `result`. For example, a failed
 ```
 
 CLI exit codes are 0 for success, 2 for usage, input, state or audio errors, 3 for file errors and 130 for an interrupted session. Ordinary request errors accumulate the highest status until EOF. A line over 1 MiB ends the session with status 2. JSON nesting is limited to 24 levels.
+
+## Undo a patch edit without files
+
+Start either transport without `--root`. Pass the entire `capture_preset` result object as `document`, including its envelope. This Python example uses one CLI process.
+
+```python
+import json, subprocess
+
+with subprocess.Popen(["./build/headless/SynthiaRender", "--control"],
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as session:
+    def call(op, **args):
+        print(json.dumps({"version": 1, "op": op, **args}), file=session.stdin, flush=True)
+        return json.loads(session.stdout.readline())["result"]
+
+    call("apply_batch", values={"master.level_db": -12})
+    saved = call("capture_preset")
+    call("apply_batch", values={"master.level_db": -6, "engine.tracking_filter": True})
+    call("restore_preset", document=saved)
+    print(call("read", id="master.level_db"))          # -12 dB
+    print(call("read", id="engine.tracking_filter"))  # False
+```
+
+For MCP, take `result.structuredContent.result` from the capture and pass it as `params.arguments.document` alongside `version: 1`. Restore uses the same envelope v1 and payload schema 2 validation as `load_preset`. Invalid documents leave the patch unchanged. Missing parameters return to Init, including disabled engine switches omitted from the capture. This affects one offline patch only, independent of banks and DAW projects.
+
+The **whole request** must fit in 1 MiB (1,048,576 bytes) and 24 levels of nesting, including any JSON-RPC wrapper. A capture near the 1 MiB document limit may be too large to send back. Use `save_preset` and `load_preset` with a filename in a session with file access in that case.
 
 ## Note and controller timeline
 
