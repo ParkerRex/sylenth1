@@ -14,12 +14,13 @@ import time
 import unittest
 import wave
 
+from control_render import FIXTURE, NOTE, REQUESTS
+
 RENDERER = Path(sys.argv.pop(1)).resolve()
 LEVEL = "master.level_db"
 MODE = "engine.tracking_filter"
 TRANSPORTS = (None, "2025-06-18", "2025-11-25")
-ON = {"type": "note_on", "note": 60, "velocity": 88, "sample": 317}
-OFF = {"type": "note_off", "note": 60, "sample": 4401}
+ON, OFF = NOTE["events"]
 PANIC = {"type": "panic", "sample": 7219}
 
 
@@ -28,7 +29,7 @@ def command(op, **args):
 
 
 def render(path, **args):
-    return command("render", **{"path": path, "events": [ON, OFF], "frames": 8192, "tail": 24000, **args})
+    return {**NOTE, "path": path, **args}
 
 
 def batch(value, **more):
@@ -294,9 +295,10 @@ class ControlTest(unittest.TestCase):
         self.assertNotEqual(first, init)
 
     def test_audio(self):
-        full, _, quiet, repeat, split = self.call(
-            render("full.wav"), batch(-12), render("quiet.wav"), render("again.wav"),
+        full, _, applied, read, quiet, repeat, split = self.call(
+            render("full.wav"), *REQUESTS, render("again.wav"),
             render("split.wav", block_size=61))
+        self.assertEqual(applied, read)
         self.assertTrue(math.isfinite(full["result"]["peak"]))
         self.assertGreater(full["result"]["rms"], 0)
         self.assertAlmostEqual(quiet["result"]["rms"] / full["result"]["rms"], 10 ** (-12 / 20), places=4)
@@ -307,8 +309,52 @@ class ControlTest(unittest.TestCase):
         self.assertTrue(all(s == (0, 0) for s in samples[:317]))
         self.assertTrue(all(any(s[c] for s in samples[317:4000]) for c in (0, 1)))
         self.assertTrue(all(s == (0, 0) for s in samples[-1000:]))
-        self.assertEqual(self.audio("quiet.wav"), self.audio("again.wav"))
-        self.assertEqual(self.audio("quiet.wav"), self.audio("split.wav"))
+        self.assertEqual(self.audio(NOTE["path"]), self.audio("again.wav"))
+        self.assertEqual(self.audio(NOTE["path"]), self.audio("split.wav"))
+
+    def test_control_render_comparison(self):
+        # Synthetic metadata exercises both policies without claiming a second machine.
+        result = self.call(*REQUESTS)[-1]["result"]
+        report = dict(schema_version=1, suite=FIXTURE.stem, requests=REQUESTS, render=result,
+                      revision="test", os="test-a", os_version="1", arch="arm64",
+                      configuration="Debug", compiler="test", cmake="test", juce="test", nlohmann_json="test")
+        (self.root / "run.json").write_text(json.dumps(report))
+        other = self.root / "other"
+        other.mkdir()
+        wav = bytearray((self.root / NOTE["path"]).read_bytes())
+
+        def compare(code, message):
+            (other / "run.json").write_text(json.dumps(report))
+            (other / NOTE["path"]).write_bytes(wav)
+            proc = subprocess.run([sys.executable, Path(__file__).with_name("control_render.py"),
+                                   "compare", self.root, other], text=True, capture_output=True, timeout=10)
+            self.assertEqual(proc.returncode, code, proc.stderr)
+            self.assertIn(message, proc.stdout + proc.stderr)
+            return proc.stdout
+
+        compare(0, "maximum delta 0")
+        struct.pack_into("<h", wav, 44 + 4 * 10 + 2, -1)
+        compare(1, "frame 10, channel 1")
+        report["os"] = "test-b"
+        compare(0, "maximum delta 1")
+        struct.pack_into("<h", wav, 44 + 4 * 10 + 2, -2)
+        struct.pack_into("<h", wav, 44 + 4 * 11, 5)
+        self.assertIn("maximum delta 5", compare(1, "frame 10, channel 1"))
+        report["requests"] = [dict(REQUESTS[0], version=True), *REQUESTS[1:]]
+        compare(1, "expected fixture")
+        report["requests"] = REQUESTS
+        rms = result["rms"]
+        for invalid in (True, float("nan")):
+            result["rms"] = invalid
+            compare(1, "invalid rms")
+        result["rms"] = rms
+        wav[34] = 8
+        compare(1, "stereo PCM16")
+        wav[34] = 16
+        wav[44:] = bytes(len(wav) - 44)
+        compare(1, "silent channel")
+        wav.pop()
+        compare(1, "stereo PCM16")
 
     def test_sustain_and_panic(self):
         held = [ON, {"type": "sustain", "down": True, "sample": 4000}, OFF]
@@ -432,11 +478,12 @@ class ControlTest(unittest.TestCase):
         def rpc(i, method, **params):
             return {"jsonrpc": "2.0", "id": i, "method": method, "params": params}
 
-        edits = [command("capabilities"), batch(-9), batch(-6, z_unknown=1), command("read", id=LEVEL),
-                 render("same.wav"), command("capture_preset")]
+        edits = [command("capabilities"), *REQUESTS, batch(-6, z_unknown=1), command("read", id=LEVEL),
+                 command("capture_preset")]
         cli = self.call(*edits, code=2)
-        expected = (self.root / "same.wav").read_bytes()
-        (self.root / "same.wav").unlink()
+        note = self.root / NOTE["path"]
+        expected = note.read_bytes()
+        note.unlink()
         messages = [
             "bad-json",
             rpc(0, "tools/list"),
@@ -450,7 +497,8 @@ class ControlTest(unittest.TestCase):
              "params": {"name": "render", "arguments": render("ignored.wav")}},
         ]
         for i, edit in enumerate(edits, 5):
-            messages.append(rpc(str(i), "tools/call", name=edit.pop("op"), arguments=edit))
+            args = edit.copy()
+            messages.append(rpc(str(i), "tools/call", name=args.pop("op"), arguments=args))
         proc = subprocess.run([RENDERER, "--mcp", "--root", self.root], text=True,
                               input=lines(messages), capture_output=True, cwd=self.root, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -470,7 +518,7 @@ class ControlTest(unittest.TestCase):
             self.assertEqual(rpc_reply["result"]["isError"], not expected_reply["ok"])
             self.assertEqual(json.loads(rpc_reply["result"]["content"][0]["text"]), expected_reply)
         self.assertFalse((self.root / "ignored.wav").exists())
-        self.assertEqual((self.root / "same.wav").read_bytes(), expected)
+        self.assertEqual(note.read_bytes(), expected)
 
     def test_interrupt(self):
         target = self.root / "old.wav"

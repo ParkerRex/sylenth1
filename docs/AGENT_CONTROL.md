@@ -144,7 +144,45 @@ Every render starts with a freshly prepared engine and the current patch. The de
 | `all_notes_off` | None. Release notes. |
 | `panic` | None. Clear voices, held notes and effect state immediately. |
 
-Panic belongs in the event array. No live voice survives a render. The seed controls patch randomization only. Compare repeated fixed-patch renders on one build byte for byte. For cross-platform qualification of the Init example, require matching lengths and compare decoded PCM16 samples with a tolerance of one quantization step per channel. This is a test target. Cross-platform equivalence remains unverified.
+Panic belongs in the event array. No live voice survives a render. The seed controls patch randomization only. Compare repeated fixed-patch renders on one build byte for byte. For cross-platform qualification of the Init example, require matching lengths and compare decoded PCM16 samples with a tolerance of one quantization step per channel. Use the [paired capture procedure](#compare-two-control-renders) to measure a specific pair of builds.
+
+### Compare two control renders
+
+On macOS and Linux, start with clean checkouts of the same commit. Use the
+[Linux development packages](BUILD_RELEASE.md#experimental-linux-vst3) where
+needed. Run these commands in each checkout with a fresh build directory.
+The [versioned requests](../fixtures/control/init-note-v1.jsonl) are the first
+four requests of the file-enabled example, from Init through rendering at −12 dB.
+CTest sends them through both the CLI and MCP and requires identical replies
+and WAV bytes.
+
+```sh
+cmake -S . -B build/pair -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DSYNTHIA_ENABLE_TESTS=ON -DSYNTHIA_ENABLE_COPY_AFTER_BUILD=OFF
+cmake --build build/pair --target SynthiaRender -j 2
+ctest --test-dir build/pair -R '^SynthiaAgentControl$' --no-tests=error --output-on-failure
+python3 tests/tools/control_render.py capture build/pair "build/$(uname -s)"
+```
+
+Capture checks the build directory against the checkout, updates the renderer
+with CMake and runs the CLI in a new private directory. Keep `note.wav` and `run.json`
+together. The report records checkout HEAD, OS and architecture, configured
+compiler, CMake and dependency versions, requests and render metrics. Use the
+binary built in that checkout. Copy the other machine's capture directory under
+`build/` without committing it, then run
+
+```sh
+python3 tests/tools/control_render.py compare build/Darwin build/Linux
+```
+
+Both runs must match the fixture, revision, configuration and dependency
+versions. Each needs finite positive peak and RMS, 32,192 stereo PCM16 frames
+at 48 kHz (512-frame blocks) and signal in both channels. The limit is zero
+on the same OS and architecture and one step otherwise. Comparison prints the
+maximum absolute delta overall and per channel. A mismatch exits nonzero and
+reports the first failing frame and channel (zero-based, left 0, right 1).
+Record the command output and environments with the tested commit. A passing
+pair covers only this offline note on those builds.
 
 ## File permissions and cancellation
 

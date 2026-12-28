@@ -1,0 +1,4 @@
+{"version":1,"op":"init"}
+{"version":1,"op":"apply_batch","values":{"master.level_db":-12}}
+{"version":1,"op":"read","id":"master.level_db"}
+{"version":1,"op":"render","path":"note.wav","sample_rate":48000,"block_size":512,"frames":8192,"tail":24000,"events":[{"type":"note_on","note":60,"velocity":88,"sample":317},{"type":"note_off","note":60,"sample":4401}]}

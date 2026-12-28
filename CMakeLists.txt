@@ -329,6 +329,18 @@ if(SYNTHIA_ENABLE_TESTS)
     set_tests_properties(SynthiaDspCoreTest PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
     if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Record configured versions, including local dependency overrides.
+        get_directory_property(control_juce_version DIRECTORY "${JUCE_SOURCE_DIR}" DEFINITION JUCE_VERSION)
+        get_directory_property(control_json_version DIRECTORY "${nlohmann_json_SOURCE_DIR}" DEFINITION nlohmann_json_VERSION)
+        file(GENERATE OUTPUT "$<TARGET_FILE_DIR:SynthiaRender>/control-build.json" CONTENT
+"{
+  \"configuration\": \"$<CONFIG>\",
+  \"compiler\": \"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\",
+  \"cmake\": \"${CMAKE_VERSION}\",
+  \"juce\": \"${control_juce_version}\",
+  \"nlohmann_json\": \"${control_json_version}\"
+}
+")
         add_test(NAME SynthiaAgentControl
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/AgentControlTest.py" $<TARGET_FILE:SynthiaRender>)
         set_tests_properties(SynthiaAgentControl PROPERTIES TIMEOUT 120)
