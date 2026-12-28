@@ -81,6 +81,65 @@ bool waitForPreview(SynthAudioProcessor& processor)
     return false;
 }
 
+bool editorRestartsAudition()
+{
+    SynthAudioProcessor processor;
+    processor.prepareToPlay(48000.0, 256);
+    auto open = [&]() {
+        auto editor = std::unique_ptr<juce::AudioProcessorEditor>(processor.createEditor());
+        if (editor)
+        {
+            editor->setVisible(false);
+            editor->addToDesktop(juce::ComponentPeer::windowIsTemporary);
+        }
+        return editor;
+    };
+    auto editor = open();
+    auto show = [&]() -> ProgramBrowser* {
+        if (!editor) return nullptr;
+        auto* action = findAccessibleControl(*editor, "Preset browser");
+        auto* browser = findAccessibleControl(*editor, "Bank programs");
+        if (!action || !browser) return nullptr;
+        auto* trigger = &action->getComponent();
+        const auto time = juce::Time::getCurrentTime();
+        const juce::Point<float> point { 10.0f, 10.0f };
+        trigger->mouseDown({ juce::Desktop::getInstance().getMainMouseSource(), point, juce::ModifierKeys::leftButtonModifier,
+                             0, 0, 0, 0, 0, trigger, trigger, time, point, time, 1, false });
+        return dynamic_cast<ProgramBrowser*>(&browser->getComponent());
+    };
+    auto* bank = show();
+    auto press = [&](const char* name) {
+        if (!bank || !bank->isVisible()) return false;
+        for (auto* child : bank->getChildren())
+            if (child->isVisible() && child->isEnabled() && child->getTitle() == name)
+                if (auto* button = dynamic_cast<juce::TextButton*>(child))
+                {
+                    button->onClick();
+                    return true;
+                }
+        return false;
+    };
+    if (!press("Audition") || !waitForPreview(processor) || !press("Stop") || processor.isAuditioning())
+        return false;
+
+    // No sleep or audio block between cancelling a render and requesting its replacement.
+    if (!press("Audition") || !press("Stop") || !press("Audition") || !waitForPreview(processor))
+        return false;
+    if (!press("Stop") || !press("Audition")) return false;
+    processor.reset();
+    bank->refresh();
+    if (!press("Audition") || !waitForPreview(processor) || !press("Close") || processor.isAuditioning())
+        return false;
+    bank = show();
+    if (!press("Audition") || !processor.isAuditioning()) return false;
+    editor.reset();
+    if (processor.isAuditioning()) return false;
+    editor = open();
+    bank = show();
+    return press("Audition") && waitForPreview(processor) && press("Stop") && !processor.isAuditioning()
+        && processor.getDiagnosticsSnapshot().midiEvents == 0;
+}
+
 bool auditionLifecycle()
 {
     struct Head final : juce::AudioPlayHead
@@ -1294,6 +1353,7 @@ int main()
     check(overlappingKeyboardNotes(true, false), "keyboard release preserves the host note");
     check(overlappingKeyboardNotes(false, false), "host release preserves the keyboard note");
     check(overlappingKeyboardNotes(true, true), "keyboard overflow preserves the host note");
+    check(editorRestartsAudition(), "editor restarts a stopped, reset or closed audition");
     check(auditionLifecycle(), "audition is bounded, cancellable and independent of host MIDI");
     check(browseOwnedFiles(), "library filters, favorites, explicit loading and self-contained recall");
     check(editorClosePreservesHostAudio(), "editor close preserves the host note");

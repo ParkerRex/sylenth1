@@ -18,6 +18,7 @@ public:
         setFocusContainerType(FocusContainerType::keyboardFocusContainer);
         setup(listen, "Audition", { 339, 10, 100, 32 });
         listen.onClick = [this] {
+            previewTicks = 0;
             if (owner.isAuditioning()) owner.stopAudition();
             else if (!owner.startAudition()) error = "Check host audio";
             else error.clear();
@@ -66,6 +67,8 @@ public:
 
     void open()
     {
+        previewTicks = 0;
+        updateListen();
         favorites = synth::readFavoritePresetKeys(favoritesFile);
         error.clear();
         showPage(owner.getCurrentProgram() / pageSize);
