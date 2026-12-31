@@ -27,6 +27,8 @@ Source selection and destination output controls have different roles: muting Pa
 
 The mixed voice output enters the fixed master rack: distortion, phaser, chorus, EQ, reverb, delay, compressor. Master level applies after effects. Native synthesis is not normalized into a legacy shared-filter path. Output guards protect against invalid/runaway values without presenting normal above-unity floating-point output as an automatic fault.
 
+When a new delay send overlaps a returning echo, both channels share a soft knee on the combined write. It starts at the largest of 0.18, the send peak and the return peak. This leaves isolated hits and decays unchanged. It controls buildup inside the delay loop. The dry path and master gain remain independent.
+
 Reverb uses four staggered all-pass stages per channel after the comb filters. The short delays make early reflections denser without moving the first arrival or changing the feedback path. The wet path allocates these delays during preparation and clears them on reset. Existing sessions retain their reverb settings but use the new diffusion, so the wet sound can differ on recall.
 
 Both part envelopes participate in note release lifetime. Transport/panic handling must clear held and generated notes and effect state deliberately. An active arpeggiator can have zero currently sounding voices during a gate gap; that is not permission to stop its scheduler clock.
