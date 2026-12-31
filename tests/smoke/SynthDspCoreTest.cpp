@@ -2195,6 +2195,45 @@ bool testEchoAndRoomOnsets()
     return peak > 0.0001f;
 }
 
+bool testStackedDelayReturns()
+{
+    synth::SynthParameters p;
+    p.sync = false;
+    auto& fx = p.fx;
+    fx.enabled = fx.delayEnabled = true;
+    fx.delayPingPong = false;
+    fx.delayMix = fx.delayWidth = 1.0f;
+    fx.delayFeedback = 0.86f;
+    fx.delayTimeLeftMs = fx.delayTimeRightMs = 30.625f;
+    synth::FxChain rack;
+    rack.prepare(48000.0, 128);
+    constexpr int period = 1470;
+    constexpr int loneHit = 4 * 48000;
+    for (const auto diffuse : { false, true })
+    {
+        fx.diffuseDelay = diffuse;
+        rack.reset();
+        // One second of coincident 1 ms pulses, then silence and a lone hit.
+        for (int i = 0; i <= loneHit + 2 * period; ++i)
+        {
+            const auto pulse = i < 48000 && i % period < 48;
+            const auto v = i == loneHit ? 0.5f : (pulse ? 0.05f : 0.0f);
+            const auto y = rack.process({ v, v * 0.5f }, p);
+            if (!std::isfinite(y.left) || !std::isfinite(y.right)
+                || std::abs(y.right - y.left * 0.5f) > 1.0e-6f)
+                return false;
+            if (i == period && std::abs(y.left - 0.05f) > 1.0e-6f) return false;
+            if (i == 2 * period && std::abs(y.left - 0.093f) > 1.0e-6f) return false;
+            if (i == 32 * period && y.left < 0.18f) return false;
+            if (i < loneHit && std::abs(y.left) > 0.25f) return false;
+            if (i == loneHit && std::abs(y.left) > 1.0e-6f) return false;
+            if (i == loneHit + period && std::abs(y.left - 0.5f) > 1.0e-6f) return false;
+            if (i == loneHit + 2 * period && std::abs(y.left - 0.43f) > 1.0e-6f) return false;
+        }
+    }
+    return true;
+}
+
 bool testPingPongRouting()
 {
     synth::SynthParameters p;
@@ -2962,6 +3001,12 @@ int main()
     if (!testStaticChorus() || !testEchoAndRoomOnsets())
     {
         std::cerr << "EchoAndRoomOnsets regression.\n";
+        return 1;
+    }
+
+    if (!testStackedDelayReturns())
+    {
+        std::cerr << "Stacked delay return regression.\n";
         return 1;
     }
 

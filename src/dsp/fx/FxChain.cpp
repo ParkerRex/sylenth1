@@ -1043,8 +1043,32 @@ FxStereoFrame FxChain::processDelay(FxStereoFrame input, const SynthParameters& 
     const auto first = (input.left + input.right) * 0.5f;
     const auto sendLeft = diffuseDelay ? input.left + cross * (first - input.left) : input.left;
     const auto sendRight = diffuseDelay ? input.right * (1.0f - cross) : input.right;
-    delayLeft.write(sendLeft + (delayed.left * (1.0f - cross) + delayed.right * cross) * feedback);
-    delayRight.write(sendRight + (delayed.right * (1.0f - cross) + delayed.left * cross) * feedback);
+    const auto returnLeft = (delayed.left * (1.0f - cross) + delayed.right * cross) * feedback;
+    const auto returnRight = (delayed.right * (1.0f - cross) + delayed.left * cross) * feedback;
+    auto left = sendLeft + returnLeft;
+    auto right = sendRight + returnRight;
+
+    // Soften only the extra peak caused by a send landing on its own echo.
+    // Leave isolated hits and their decays alone, even above the knee.
+    const auto peak = std::max(std::abs(left), std::abs(right));
+    constexpr float knee = 0.18f;
+    if (peak > knee)
+    {
+        const auto start = std::max({ knee, std::abs(sendLeft), std::abs(sendRight),
+                                      std::abs(returnLeft), std::abs(returnRight) });
+        if (peak > start)
+        {
+            // Reserve room for +12 dB master gain on quiet sources.
+            // One gain for both writes preserves the stereo balance.
+            constexpr float headroom = 0.06f;
+            const auto excess = peak - start;
+            const auto gain = (start + headroom * excess / (headroom + excess)) / peak;
+            left *= gain;
+            right *= gain;
+        }
+    }
+    delayLeft.write(left);
+    delayRight.write(right);
     delayed = applyWidth(delayed, fx.delayWidth);
     return { mix(input.left, delayed.left, mixStates[3]), mix(input.right, delayed.right, mixStates[3]) };
 }
