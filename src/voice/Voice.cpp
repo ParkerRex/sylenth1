@@ -151,7 +151,8 @@ void Voice::prepare(double newSampleRate)
     modEnvelope2.prepare(sampleRate);
     lfo.prepare(sampleRate);
     lfo2.prepare(sampleRate);
-    for (auto& stack : layerOscillators) stack.prepare(sampleRate);
+    for (std::size_t i = 0; i < layerOscillators.size(); ++i)
+        layerOscillators[i].prepareNative(sampleRate, static_cast<int>(i), voiceIndex);
     ramp.prepare(sampleRate);
 }
 

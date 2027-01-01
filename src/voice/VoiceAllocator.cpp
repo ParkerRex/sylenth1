@@ -83,8 +83,8 @@ void VoiceAllocator::prepare(double sampleRate)
     for (int i = 0; i < static_cast<int>(voices.size()); ++i)
     {
         auto& voice = voices[static_cast<std::size_t>(i)];
-        voice.prepare(sampleRate);
         voice.setVoiceIndex(i, static_cast<int>(voices.size()));
+        voice.prepare(sampleRate);
     }
 }
 
