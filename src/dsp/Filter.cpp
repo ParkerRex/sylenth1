@@ -16,6 +16,15 @@ constexpr float twoPi = 6.28318530717958647692f;
 #define SYNTHIA_ALWAYS_INLINE inline
 #endif
 
+// Normalize the pole current so its monotonic range is [-1, 1].
+// The same saturation in the local feedback and feed-forward paths keeps
+// the small-signal slope at unity and the maximum current at 0.6.
+SYNTHIA_ALWAYS_INLINE float poleCurrent(float value) noexcept
+{
+    const auto x = std::clamp(value / 1.2f, -1.0f, 1.0f);
+    return 1.2f * x / (1.0f + x * x);
+}
+
 SYNTHIA_ALWAYS_INLINE float softClip(float value) noexcept
 {
     if (value < -64.0f)
@@ -105,6 +114,7 @@ float Filter::process(float input, float midiNote, const SynthParameters& parame
     if (trackingFilter)
     {
         trackingFilter = false;
+        currentMix = 0.0f;
         feedbackScale = 1.0f;
         cachedDriveAmount = -1.0f;
         cachedEffectiveSampleRate = 0.0f;
@@ -180,6 +190,7 @@ void Filter::prepareBlock(const FilterParameters& filter) noexcept
     preparedEnabled = filter.enabled;
     preparedWarmDrive = filter.warmDrive;
     preparedNativeTopology = filter.nativeTopology;
+    currentMix = 0.0f;
     if (trackingFilter != filter.trackingFilter)
     {
         trackingFilter = filter.trackingFilter;
@@ -197,6 +208,13 @@ void Filter::prepareBlock(const FilterParameters& filter) noexcept
 
     const auto driveAmount = clampKnownFinite(filter.drive, 0.0f, 1.0f);
     const auto resonance = clampKnownFinite(filter.resonance, 0.0f, 1.0f);
+    if (trackingFilter && preparedWarmDrive && (preparedUseL4 || preparedMode == FilterMode::L2))
+    {
+        // Ease into pole current limiting under drive, returning to the
+        // tuned ringing path as the loop approaches self-oscillation.
+        currentMix = clampFast((driveAmount - 0.5f) * 7.0f, 0.0f, 1.0f)
+                   * clampFast((0.9f - resonance) * 2.5f, 0.0f, 1.0f);
+    }
     if (std::abs(cachedDriveAmount - driveAmount) > 0.000001f
         || std::abs(cachedResonance - resonance) > 0.000001f
         || cachedSelfOscillation != filter.selfOscillation)
@@ -348,12 +366,16 @@ SYNTHIA_ALWAYS_INLINE float Filter::saturateStage(float value) const noexcept
         // A shallow, smooth curve leaves the low-level oscillation in tune.
         return value / (1.0f + .14f * value * value);
     }
+    if (currentMix >= 1.0f)
+        return poleCurrent(value);
+    const auto raw = value;
     // Let each pole saturate earlier with drive, retaining unit slope at zero
     // so the pitch of a ringing filter stays independent of the drive setting.
     const auto scale = trackingFilter ? 1.0f + 0.55f * cachedDriveAmount : 1.0f;
     value = clampFast(value * scale, -3.0f, 3.0f);
     const auto squared = value * value;
-    return value * (27.0f + squared) / ((27.0f + 9.0f * squared) * scale);
+    const auto clipped = value * (27.0f + squared) / ((27.0f + 9.0f * squared) * scale);
+    return currentMix > 0.0f ? clipped + currentMix * (poleCurrent(raw) - clipped) : clipped;
 }
 
 void Filter::processStages(float drivenInput, float coefficient, bool flushState) noexcept
@@ -385,6 +407,15 @@ void Filter::processStages(float drivenInput, float coefficient, bool flushState
 
 SYNTHIA_ALWAYS_INLINE float Filter::driveInput(float input, float feedback, float driveGain) const noexcept
 {
+    float current = 0.0f;
+    if (currentMix > 0.0f)
+    {
+        // Reduce excitation only. Feedback keeps the same small-signal gain.
+        current = poleCurrent(input * (1.0f + 3.0f * cachedDriveAmount) - feedback * driveGain * clippedStage[3]);
+        if (currentMix >= 1.0f)
+            return current;
+    }
+
     // Shape the external signal inside the oversampling loop. Applying this
     // gain to the feedback signal would also detune a ringing filter.
     if (trackingFilter && preparedWarmDrive && cachedDriveAmount > 0.0f)
@@ -401,7 +432,8 @@ SYNTHIA_ALWAYS_INLINE float Filter::driveInput(float input, float feedback, floa
             input *= (27.0f + squared) / (27.0f + 9.0f * squared);
         }
     }
-    return doubleSoftClip((input - feedback * clippedStage[3]) * driveGain);
+    const auto clipped = doubleSoftClip((input - feedback * clippedStage[3]) * driveGain);
+    return clipped + currentMix * (current - clipped);
 }
 
 SYNTHIA_ALWAYS_INLINE float Filter::processCoreL4(float input, float coefficient, float feedback, float driveGain) noexcept

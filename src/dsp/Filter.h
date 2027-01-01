@@ -54,6 +54,7 @@ private:
     bool preparedNativeTopology = false;
     bool trackingFilter = false;
     bool cachedSelfOscillation = false;
+    float currentMix = 0.0f;
     float saturateStage(float value) const noexcept;
     bool preparedUseL4 = false;
     FilterMode preparedMode = FilterMode::L4;
