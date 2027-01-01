@@ -1886,6 +1886,46 @@ bool testFxBypassIsDryEquivalent()
     return true;
 }
 
+bool testStrongLowPassDrive()
+{
+    synth::FilterParameters settings;
+    settings.nativeTopology = settings.trackingFilter = true;
+    settings.selfOscillation = settings.warmDrive = true;
+    settings.cutoffSemitones = 95.94f;
+    settings.resonance = 0.45f;
+    settings.drive = 0.65f;
+    for (const auto mode : { synth::FilterMode::L2, synth::FilterMode::L4 })
+    {
+        settings.mode = mode;
+        synth::Filter filter;
+        filter.prepare(48000.0);
+        filter.prepareBlock(settings);
+        double re1 = 0.0, im1 = 0.0, re3 = 0.0, im3 = 0.0;
+        // Skip the attack, then integrate 55 cycles of a 220 Hz sine.
+        for (int i = 0; i < 14400; ++i)
+        {
+            const auto phase = 6.283185307179586 * 220.0 * i / 48000.0;
+            const auto input = static_cast<float>(0.7 * 0.95 * std::sqrt(0.5) * std::sin(phase));
+            const auto y = filter.processPrepared(input, 57.0f, settings, 0.0f);
+            if (!std::isfinite(y))
+                return false;
+            if (i < 2400)
+                continue;
+            re1 += y * std::cos(phase);
+            im1 += y * std::sin(phase);
+            re3 += y * std::cos(3.0 * phase);
+            im3 += y * std::sin(3.0 * phase);
+        }
+        const auto fundamental = std::hypot(re1, im1);
+        const auto third = std::hypot(re3, im3);
+        // Keep the body of the note while softening the third harmonic.
+        if (fundamental < 0.4 * 6000 || fundamental > 0.48 * 6000
+            || third < 0.045 * fundamental || third > 0.07 * fundamental)
+            return false;
+    }
+    return true;
+}
+
 bool testNativeDriveAndDistortion()
 {
     synth::FilterParameters settings;
@@ -2926,6 +2966,12 @@ int main()
     if (!testFxBypassIsDryEquivalent())
     {
         std::cerr << "FX bypass equivalence test failed.\n";
+        return 1;
+    }
+
+    if (!testStrongLowPassDrive())
+    {
+        std::cerr << "StrongLowPassDrive regression.\n";
         return 1;
     }
 

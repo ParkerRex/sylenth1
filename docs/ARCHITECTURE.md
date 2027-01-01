@@ -23,6 +23,8 @@ Detune spaces the voices of each oscillator evenly around the played pitch. A si
 
 With Tracking Filter enabled, the shared cutoff and resonance offsets use each part’s remaining range. Positive cutoff also has a progressive curve. Moving the controls on a held voice ramps the combined values independently over 20 ms before modulation. Fresh and retriggered notes start at the requested settings. Classic mode retains additive offsets and immediate changes.
 
+With Tracking Filter and Warm Drive enabled, the 12 and 24 dB low-pass filters blend in a bounded current curve above half drive. This softens strong input clipping while keeping the feedback slope at zero signal. The blend fades out between 50% and 90% resonance to preserve tuning near self-oscillation. Saved patches using these settings can sound different on recall.
+
 Source selection and destination output controls have different roles: muting Part B's output does not prevent its oscillators feeding Filter A through explicit cross-routing. Zero oscillator voices disables that source. There is no hidden secondary enabled switch that makes a visible nonzero voice count silent.
 
 The mixed voice output enters the fixed master rack: distortion, phaser, chorus, EQ, reverb, delay, compressor. Master level applies after effects. Native synthesis is not normalized into a legacy shared-filter path. Output guards protect against invalid/runaway values without presenting normal above-unity floating-point output as an automatic fault.
