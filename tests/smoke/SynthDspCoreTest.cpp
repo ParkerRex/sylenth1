@@ -2065,6 +2065,54 @@ bool testNativeFilterTrackingAndRejection()
     return true;
 }
 
+bool testFreeRunningUnison()
+{
+    synth::LayerOscillatorParameters slot;
+    slot.waveform = synth::OscillatorSlotWaveform::Sine;
+    slot.voices = 4;
+    slot.stereo = 1.0f;
+    slot.detune = 0.38f;
+    slot.retrigger = false;
+    for (const auto rate : { 44100, 48000, 96000 })
+    {
+        synth::OscillatorStack stack;
+        stack.prepareNative(rate, 0, 0);
+        double re = 0.0, im = 0.0;
+        for (int i = 0; i < rate; ++i)
+        {
+            const auto y = stack.renderNative(57.0f, slot, 0.0f, 0.0f, 0, 1, false, true);
+            const auto phase = 6.283185307179586 * 440.0 * i / rate;
+            re += (y.left + y.right) * std::cos(phase);
+            im += (y.left + y.right) * std::sin(phase);
+        }
+        // The second partial should survive a mono fold without dominating.
+        const auto partial = std::hypot(re, im) / rate;
+        if (!std::isfinite(partial) || partial < 0.005 || partial > 0.02)
+            return false;
+    }
+
+    for (const auto wave : { synth::OscillatorSlotWaveform::Sine, synth::OscillatorSlotWaveform::Triangle,
+                             synth::OscillatorSlotWaveform::Saw })
+    {
+        slot.waveform = wave;
+        synth::OscillatorStack stack;
+        stack.prepareNative(48000.0, 1, 2);
+        for (const auto pan : { -1.0f, 0.0f, 1.0f })
+        {
+            slot.pan = pan;
+            slot.stereo = synth::exactlyEqual(pan, 0.0f) ? 0.0f : 1.0f;
+            for (int i = 0; i < 1024; ++i)
+            {
+                const auto y = stack.renderNative(60.0f, slot, 0.0f, 0.0f, 0, 1, true, true);
+                const auto leak = pan < 0.0f ? y.right : (pan > 0.0f ? y.left : y.left - y.right);
+                if (!std::isfinite(leak) || std::abs(leak) > 1.0e-6f)
+                    return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool testNativeStereoAndCopies()
 {
     synth::OscillatorStack whole, a, b;
@@ -2944,6 +2992,12 @@ int main()
     if (!testNativeFilterTrackingAndRejection())
     {
         std::cerr << "NativeFilterTrackingAndRejection regression.\n";
+        return 1;
+    }
+
+    if (!testFreeRunningUnison())
+    {
+        std::cerr << "FreeRunningUnison regression.\n";
         return 1;
     }
 

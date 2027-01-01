@@ -136,6 +136,12 @@ void OscillatorStack::prepare(double newSampleRate) noexcept
     reset(0.0f);
 }
 
+void OscillatorStack::prepareNative(double newSampleRate, int slot, int voice)
+{
+    prepare(newSampleRate);
+    spectrum = std::make_unique<OscillatorSpectrum>(sampleRate, slot, voice);
+}
+
 void OscillatorStack::reset(float randomOnNote) noexcept
 {
     const auto basePhase = wrapUnit((randomOnNote + 1.0f) * 0.5f);
@@ -223,12 +229,25 @@ OscillatorStack::StereoSample OscillatorStack::renderNative(float midiNote,
         }
     }
     const auto* bank = fourier ? &sawBank() : nullptr;
+    // Keep retriggers phase-locked and interleaved copies equivalent to a
+    // single wider stack. Fade in the motion over the first cent of detune.
+    const bool moving = spreadCopies && !parameters.retrigger && copies == 1 && count > 1
+        && detune > 0.0f && std::isfinite(nativeBaseIncrement)
+        && OscillatorSpectrum::supports(parameters.waveform);
+    auto* colour = moving ? spectrum.get() : nullptr;
+    const auto depth = colour ? std::min(1.0f, detuneOffsetCents(1, 2, detune)) : 0.0f;
+    if (colour)
+        colour->advance(count);
     for (int index = 0; index < count; ++index)
     {
         auto& storedPhase = phases[static_cast<std::size_t>(index)];
         auto phase = exactlyEqual(phaseOffset, 0.0f) ? storedPhase : wrapUnit(storedPhase + phaseOffset);
-        const auto increment = clampFast(nativeBaseIncrement * detuneRatios[static_cast<std::size_t>(index)],
-                                         1.0f / rate, 0.45f);
+        const auto i = static_cast<std::size_t>(index);
+        const auto base = nativeBaseIncrement * detuneRatios[i];
+        const auto ratio = colour ? 1.0f + depth * (colour->ratio(index) - 1.0f) : 1.0f;
+        const auto increment = clampFast(base * ratio, 1.0f / rate, 0.45f);
+        if (colour && count == 4 && index >= 2)
+            phase = wrapUnit(phase + (index == 2 ? -0.125f : 0.125f) * depth);
         const auto triangle = [increment](float position) noexcept {
             const auto correction = [increment](float value) noexcept {
                 if (value >= 1.0f) value -= 1.0f;
@@ -274,6 +293,14 @@ OscillatorStack::StereoSample OscillatorStack::renderNative(float midiNote,
             case OscillatorSlotWaveform::SawTriangle:
                 value = 0.5f * (saw(phase) + triangle(phase));
                 break;
+        }
+        if (colour)
+        {
+            const auto extra = colour->sample(index, note, phase, increment, parameters.waveform,
+                                              nativePanLeft[i], nativePanRight[i], parameters.pan, spread);
+            const auto scale = parameters.invert ? -gain * depth : gain * depth;
+            output.left += scale * extra.left;
+            output.right += scale * extra.right;
         }
         advancePhase(storedPhase, increment);
         const auto sample = value * gain * (parameters.invert ? -1.0f : 1.0f);

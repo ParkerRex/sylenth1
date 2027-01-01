@@ -1,6 +1,9 @@
 #pragma once
 
+#include "OscillatorSpectrum.h"
 #include "SynthParameters.h"
+
+#include <memory>
 
 #include <array>
 
@@ -10,6 +13,7 @@ class OscillatorStack
 {
 public:
     void prepare(double newSampleRate) noexcept;
+    void prepareNative(double newSampleRate, int slot, int voice);
     void reset(float randomOnNote) noexcept;
     void resetToPhase(float normalizedPhase) noexcept;
 
@@ -37,6 +41,7 @@ public:
 
 private:
     static constexpr int maxStackCount = 8;
+    std::unique_ptr<OscillatorSpectrum> spectrum;
     bool nativePitchValid = false;
     float nativePitch = 0.0f;
     float nativeBaseIncrement = 0.0f;

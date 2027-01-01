@@ -21,6 +21,8 @@ Each note owns four oscillator stacks, with up to eight oscillator voices per sl
 
 Detune spaces the voices of each oscillator evenly around the played pitch. A single voice stays in tune. For a stored value `d` from 0 to 1, the outer offset in cents is ±(45d² + 287 max(0, 2d − 1)²). The curve and its slope are continuous at 0.5. Presets, saved sessions and automation keep their values. Settings up to 0.5 retain the previous tuning. Above 0.5 the spread widens, reaching ±332 cents at 1 instead of ±45.
 
+Spread Unison adds slow, seeded pitch and partial motion to free-running saw, sine and triangle stacks with two or more detuned voices. Motion fades in over the first cent of spread. Stereo controls the side partials and hard pan mutes the opposite channel. Retriggered stacks and interleaved copies retain their original phase and tuning rules. Existing patches in the affected mode can sound different and use more CPU.
+
 With Tracking Filter enabled, the shared cutoff and resonance offsets use each part’s remaining range. Positive cutoff also has a progressive curve. Moving the controls on a held voice ramps the combined values independently over 20 ms before modulation. Fresh and retriggered notes start at the requested settings. Classic mode retains additive offsets and immediate changes.
 
 Source selection and destination output controls have different roles: muting Part B's output does not prevent its oscillators feeding Filter A through explicit cross-routing. Zero oscillator voices disables that source. There is no hidden secondary enabled switch that makes a visible nonzero voice count silent.
